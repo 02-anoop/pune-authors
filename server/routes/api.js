@@ -8088,7 +8088,16 @@ router.get('/api/gallery/events', async (req, res) => {
       
       if (new Date(e.date) > now) return false;
       if (!e.event) return true;
-      return !['Upcoming', 'Pending Approval', 'Rejected'].includes(e.event.status);
+      if (['Pending Approval', 'Rejected'].includes(e.event.status)) return false;
+
+      // If event status is 'Upcoming', check if it is already past or has uploaded gallery images
+      if (e.event.status === 'Upcoming') {
+        const isPast = isEventPastHelper(e.event);
+        const hasImages = e.images && e.images.length > 0;
+        if (!isPast && !hasImages) return false;
+      }
+
+      return true;
     });
 
     // Override date on library-linked GalleryEvents to use oldest drive date
@@ -8103,13 +8112,20 @@ router.get('/api/gallery/events', async (req, res) => {
     const existingEventIds = events.map(e => e.eventId).filter(Boolean);
     const existingLibraryIds = events.map(e => e.libraryId).filter(Boolean);
 
-    const extraEvents = await prisma.event.findMany({
+    const extraEventsRaw = await prisma.event.findMany({
       where: {
         id: { notIn: existingEventIds },
         eventType: { not: 'Proposed Event' },
         bannerUrl: { not: null, not: "" },
-        status: { notIn: ['Upcoming', 'Pending Approval', 'Rejected'] }
+        status: { notIn: ['Pending Approval', 'Rejected'] }
       }
+    });
+
+    const extraEvents = extraEventsRaw.filter(e => {
+      if (e.status === 'Upcoming') {
+        return isEventPastHelper(e);
+      }
+      return true;
     });
 
     const extraLibraries = await prisma.library.findMany({
