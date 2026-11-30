@@ -66,6 +66,67 @@ const isEventPastHelper = (evt) => {
   return Date.now() > endDate.getTime();
 };
 
+const isEventEnded = (evt) => {
+  if (!evt) return false;
+  const startDate = parseEventDateHelper(evt.date || evt.startDate);
+  if (!startDate) return false;
+  let durationDays = 1;
+  if (typeof evt.duration === 'string') {
+    const match = evt.duration.match(/(\d+)\s*Days?/i);
+    if (match && parseInt(match[1]) > 0) {
+      durationDays = parseInt(match[1]);
+    }
+  }
+  const endDate = new Date(startDate.getTime());
+  endDate.setDate(endDate.getDate() + Math.max(1, durationDays) - 1);
+  endDate.setHours(23, 59, 59, 999);
+  return Date.now() > endDate.getTime();
+};
+
+const autoUpdatePastEvents = async () => {
+  try {
+    // 1. Transition ended Upcoming/Live events to Past
+    const activeEvents = await prisma.event.findMany({
+      where: { status: { in: ['Upcoming', 'Live'] } },
+      select: { id: true, date: true, duration: true, name: true, category: true, eventType: true }
+    });
+    const toUpdateIds = [];
+    for (const evt of activeEvents) {
+      if (isEventEnded(evt)) toUpdateIds.push(evt.id);
+    }
+    if (toUpdateIds.length > 0) {
+      await prisma.event.updateMany({
+        where: { id: { in: toUpdateIds } },
+        data: { status: 'Past' }
+      });
+      for (const id of toUpdateIds) {
+        const evt = activeEvents.find(e => e.id === id);
+        if (evt) {
+          const isBookFair = (evt.name && evt.name.toLowerCase().includes('book fair')) || evt.category === 'Book Fair';
+          if (isBookFair && evt.eventType === 'Stall') {
+            await prisma.event.update({ where: { id }, data: { eventType: 'Book Fair' } });
+            await prisma.galleryEvent.updateMany({ where: { eventId: id }, data: { type: 'Book Fair' } });
+          }
+        }
+      }
+    }
+    // 2. Fix any existing past Book Fair events still labelled as Stall
+    const pastStalls = await prisma.event.findMany({
+      where: { status: { in: ['Past', 'Legacy Archive'] }, eventType: 'Stall' },
+      select: { id: true, name: true, category: true }
+    });
+    for (const evt of pastStalls) {
+      const isBookFair = (evt.name && evt.name.toLowerCase().includes('book fair')) || evt.category === 'Book Fair';
+      if (isBookFair) {
+        await prisma.event.update({ where: { id: evt.id }, data: { eventType: 'Book Fair' } });
+        await prisma.galleryEvent.updateMany({ where: { eventId: evt.id }, data: { type: 'Book Fair' } });
+      }
+    }
+  } catch (err) {
+    console.error('autoUpdatePastEvents error:', err.message);
+  }
+};
+
 const isEventLiveToday = (evt) => {
   if (!evt || evt.dateType === 'tentative' || (!evt.date && !evt.startDate)) return false;
 
@@ -6086,6 +6147,7 @@ router.put('/api/author/profile/extra', verifyToken, async (req, res) => {
 
 // --- AUTHOR EVENTS MANAGEMENT ---
 router.get('/api/author/events', verifyToken, async (req, res) => {
+  try { await autoUpdatePastEvents(); } catch (e) {}
   const cacheKey = `author:events:${req.user.email}`;
   const cached = getCache(cacheKey);
   if (cached) return res.json(cached);
@@ -6817,6 +6879,7 @@ router.post('/api/author/events/:eventId/opt-out', verifyToken, async (req, res)
 // PUBLIC EVENTS ENDPOINT
 router.get('/api/public/events', async (req, res) => {
   try {
+    await autoUpdatePastEvents();
     const events = await prisma.event.findMany({
       include: {
         galleryEvent: { include: { images: true } },
@@ -7247,6 +7310,7 @@ router.get('/api/admin/proposed-events', verifyToken, isAdmin, async (req, res) 
 
 router.get('/api/admin/events', verifyToken, isAdmin, async (req, res) => {
   try {
+    await autoUpdatePastEvents();
     const events = await prisma.event.findMany({
       orderBy: { createdAt: 'desc' },
       include: {
@@ -8058,6 +8122,7 @@ router.delete('/api/author/gallery/images/:id', verifyToken, async (req, res) =>
 
 router.get('/api/gallery/events', async (req, res) => {
   try {
+    await autoUpdatePastEvents();
     let events = await prisma.galleryEvent.findMany({
       orderBy: { date: 'desc' },
       include: {
