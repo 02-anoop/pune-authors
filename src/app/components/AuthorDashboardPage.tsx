@@ -654,6 +654,7 @@ export function AuthorDashboardPage() {
           <Link onClick={() => setIsMobileMenuOpen(false)} to="/dashboard/inventory" className={`author-profile-nav-btn flex items-center gap-3 ${location.pathname.includes('/inventory') ? 'active' : ''}`}><BookOpen className="w-4 h-4 shrink-0" /> <span className="flex-1 truncate">Inventory & Distribution</span></Link>
           <Link onClick={() => setIsMobileMenuOpen(false)} to="/dashboard/events" className={`author-profile-nav-btn flex items-center gap-3 ${location.pathname === '/dashboard/events' ? 'active' : ''}`}><CalendarIcon className="w-4 h-4 shrink-0" /> <span className="flex-1 truncate">Events Data</span></Link>
           <Link onClick={() => setIsMobileMenuOpen(false)} to="/dashboard/book-performance" className={`author-profile-nav-btn flex items-center gap-3 ${location.pathname.includes('/book-performance') ? 'active' : ''}`}><TrendingUp className="w-4 h-4 shrink-0" /> <span className="flex-1 truncate">Book Performance</span></Link>
+          <Link onClick={() => setIsMobileMenuOpen(false)} to="/dashboard/group-data" className={`author-profile-nav-btn flex items-center gap-3 ${location.pathname.includes('/group-data') ? 'active' : ''}`}><Users className="w-4 h-4 shrink-0" /> <span className="flex-1 truncate">Group Data</span></Link>
           <Link onClick={() => setIsMobileMenuOpen(false)} to="/dashboard/payments" className={`author-profile-nav-btn flex items-center gap-3 ${location.pathname.includes('/payments') ? 'active' : ''}`}><CheckCircle2 className="w-4 h-4 shrink-0" /> <span className="flex-1 truncate">Payments History</span></Link>
           <Link onClick={() => setIsMobileMenuOpen(false)} to="/dashboard/invitations" className={`author-profile-nav-btn flex items-center gap-3 ${location.pathname.includes('/invitations') ? 'active' : ''}`}><CalendarIcon className="w-4 h-4 shrink-0" /> <span className="flex-1 truncate">Invitations</span></Link>
           <Link onClick={() => setIsMobileMenuOpen(false)} to="/dashboard/donations" className={`author-profile-nav-btn flex items-center gap-3 ${location.pathname.includes('/donations') ? 'active' : ''}`}><MapPin className="w-4 h-4 shrink-0" /> <span className="flex-1 truncate">Library Donations</span></Link>
@@ -704,7 +705,8 @@ export function AuthorDashboardPage() {
                 location.pathname.includes('/gallery') ? 'Event Gallery' :
                 location.pathname.includes('/profile') ? 'Profile Settings' : 
                 location.pathname.includes('/bundle-offers') ? 'Bundle Offers' :
-                location.pathname.includes('/book-performance') ? 'Book Performance' : 'Overview'
+                location.pathname.includes('/book-performance') ? 'Book Performance' :
+                location.pathname.includes('/group-data') ? 'Group Data' : 'Overview'
               }</span>
             </div>
           </div>
@@ -851,6 +853,7 @@ export function AuthorDashboardPage() {
             <Route path="/inventory" element={<InventoryPage onRefresh={() => fetchDashboardData(true)} dashboardData={dashboardData} />} />
             <Route path="/events" element={<EventsDashboard initialView="events" registrations={dashboardData.authorProfile.eventRegistrations} dashboardData={dashboardData} />} />
             <Route path="/book-performance" element={<BookPerformance />} />
+            <Route path="/group-data" element={<AuthorGroupPerformanceView />} />
             <Route path="/payments" element={<EventsDashboard initialView="payments" registrations={dashboardData.authorProfile.eventRegistrations} dashboardData={dashboardData} />} />
             <Route path="/invitations" element={<AuthorInvitationsView />} />
             <Route path="/donations" element={<AuthorDonationsTab dashboardData={dashboardData} onRefresh={() => fetchDashboardData(true)} />} />
@@ -2481,11 +2484,6 @@ function OverviewTab({ data, onRefresh, buttonStates, setButtonStates }: { data:
             </div>
           </div>
         </div>
-      </div>
-
-      {/* ── Association / Group Analytics: Top 20 by Participation & Events Performance Overview ── */}
-      <div className="mt-8">
-        <AuthorGroupPerformanceView />
       </div>
 
       {/* ── Edit Book Modal (Reapply) ── */}

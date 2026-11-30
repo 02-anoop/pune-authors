@@ -3,7 +3,10 @@ import axios from 'axios';
 import {
   Users,
   Calendar as CalendarIcon,
-  RefreshCw
+  RefreshCw,
+  BookOpen,
+  TrendingUp,
+  Sparkles
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -22,6 +25,12 @@ import {
 const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4', '#14b8a6'];
 
 interface GroupAnalyticsData {
+  kpis: {
+    totalEventsOrganized: number;
+    totalBooksSold: number;
+    forthcomingEvents: number;
+    totalGrossRevenue: number;
+  };
   topParticipatingAuthors: Array<{
     name: string;
     percentage: number;
@@ -113,7 +122,7 @@ export const AuthorGroupPerformanceView: React.FC = () => {
     return (
       <div className="bg-white rounded-2xl p-8 border border-gray-100 shadow-sm text-center py-20 flex flex-col items-center justify-center gap-3">
         <RefreshCw className="w-8 h-8 text-paa-navy animate-spin" />
-        <p className="text-sm font-semibold text-gray-600">Loading association performance metrics...</p>
+        <p className="text-sm font-semibold text-gray-600">Loading group performance metrics...</p>
       </div>
     );
   }
@@ -134,78 +143,70 @@ export const AuthorGroupPerformanceView: React.FC = () => {
 
   return (
     <div className="space-y-6 animate-fade-in">
-      {/* ── 1. Top 20 by Participation (Full Width) ── */}
-      <div className="bg-white p-6 rounded-2xl border border-gray-200/80 shadow-xs flex flex-col">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between mb-4 gap-2">
-          <div>
-            <h3 className="text-base font-serif font-bold text-paa-navy flex items-center gap-2">
-              <Users className="w-5 h-5 text-purple-600" /> Top 20 by Participation
-            </h3>
-            <p className="text-xs text-gray-500 font-medium mt-0.5">
-              Ranked by percentage of eligible events attended since joining the association.
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] font-bold text-purple-700 bg-purple-50 px-2.5 py-1 rounded-full border border-purple-200/60">
-              Top 20 Authors
-            </span>
-            <button
-              onClick={fetchData}
-              className="p-1.5 rounded-lg border border-gray-200 text-gray-500 hover:text-paa-navy hover:bg-gray-50 transition-all"
-              title="Refresh statistics"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-            </button>
+      {/* ── Page Header ── */}
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+        <div>
+          <p className="text-[11px] font-bold tracking-[0.12em] uppercase text-paa-gray-text mb-1">ASSOCIATION ANALYTICS</p>
+          <h1 className="text-2xl md:text-3xl font-serif font-bold text-paa-navy tracking-tight">
+            Group Data
+          </h1>
+          <p className="text-xs text-gray-500 font-medium mt-1">
+            Comparing book sales and author participation across all association events.
+          </p>
+        </div>
+        <button
+          onClick={fetchData}
+          className="flex items-center gap-2 px-3.5 py-2 bg-white border border-gray-200 text-paa-navy hover:bg-gray-50 rounded-xl text-xs font-bold transition-all shadow-xs"
+          title="Refresh statistics"
+        >
+          <RefreshCw className="w-3.5 h-3.5" /> Refresh Stats
+        </button>
+      </div>
+
+      {/* ── 4 KPI Cards (Matching Screenshot) ── */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        {/* Card 1: Total Events Organized */}
+        <div className="bg-gradient-to-br from-indigo-500 to-indigo-600 rounded-2xl p-5 text-white shadow-sm flex flex-col justify-between">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-indigo-100 mb-1">
+            Total Events Organized
+          </p>
+          <div className="text-3xl font-black tracking-tight">
+            {data.kpis?.totalEventsOrganized ?? 0}
           </div>
         </div>
-        <div className="w-full h-[320px]">
-          {data.topParticipatingAuthors && data.topParticipatingAuthors.length > 0 ? (
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={data.topParticipatingAuthors} margin={{ top: 10, right: 15, left: -10, bottom: 65 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f0f0f0" />
-                <XAxis
-                  dataKey="name"
-                  fontSize={10}
-                  tick={{ fill: '#4B5563', fontWeight: 600 }}
-                  axisLine={false}
-                  tickLine={false}
-                  angle={-45}
-                  textAnchor="end"
-                  interval={0}
-                  height={75}
-                />
-                <YAxis
-                  fontSize={10}
-                  tick={{ fill: '#6B7280' }}
-                  axisLine={false}
-                  tickLine={false}
-                  domain={[0, 100]}
-                  tickFormatter={(v) => `${v}%`}
-                />
-                <RechartsTooltip
-                  cursor={{ fill: '#f3f4f6' }}
-                  contentStyle={{ borderRadius: '12px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)', fontSize: '11px' }}
-                  formatter={(value: any, _name: any, props: any) => [
-                    `${value}% (${props.payload.participated}/${props.payload.total} events)`,
-                    'Participation'
-                  ]}
-                />
-                <Bar dataKey="percentage" radius={[4, 4, 0, 0]}>
-                  {data.topParticipatingAuthors.map((_entry, index) => (
-                    <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          ) : (
-            <div className="h-full flex items-center justify-center text-gray-400 text-xs">
-              No participation data available.
-            </div>
-          )}
+
+        {/* Card 2: Total Books Sold */}
+        <div className="bg-gradient-to-br from-rose-500 to-rose-600 rounded-2xl p-5 text-white shadow-sm flex flex-col justify-between">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-rose-100 mb-1">
+            Total Books Sold
+          </p>
+          <div className="text-3xl font-black tracking-tight">
+            {data.kpis?.totalBooksSold ?? 0}
+          </div>
+        </div>
+
+        {/* Card 3: Forthcoming Events */}
+        <div className="bg-gradient-to-br from-amber-500 to-orange-500 rounded-2xl p-5 text-white shadow-sm flex flex-col justify-between">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-amber-100 mb-1">
+            Forthcoming Events
+          </p>
+          <div className="text-3xl font-black tracking-tight">
+            {data.kpis?.forthcomingEvents ?? 0}
+          </div>
+        </div>
+
+        {/* Card 4: Total Gross Revenue */}
+        <div className="bg-gradient-to-br from-emerald-500 to-teal-500 rounded-2xl p-5 text-white shadow-sm flex flex-col justify-between">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-100 mb-1">
+            Total Gross Revenue
+          </p>
+          <div className="text-3xl font-black tracking-tight">
+            ₹{(data.kpis?.totalGrossRevenue ?? 0).toLocaleString()}
+          </div>
         </div>
       </div>
 
-      {/* ── 2. Events Performance Overview Line Chart (Full Width) ── */}
+      {/* ── 1. Events Performance Overview Line Chart (Full Width) ── */}
       <div className="bg-white border border-gray-200/80 rounded-2xl p-6 shadow-xs">
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4">
           <div>
@@ -359,6 +360,68 @@ export const AuthorGroupPerformanceView: React.FC = () => {
           ) : (
             <div className="h-full flex items-center justify-center text-gray-400 text-xs">
               No events found matching the selected filters.
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* ── 2. Top 20 by Participation (Full Width) ── */}
+      <div className="bg-white p-6 rounded-2xl border border-gray-200/80 shadow-xs flex flex-col">
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between mb-4 gap-2">
+          <div>
+            <h3 className="text-base font-serif font-bold text-paa-navy flex items-center gap-2">
+              <Users className="w-5 h-5 text-purple-600" /> Top 20 by Participation
+            </h3>
+            <p className="text-xs text-gray-500 font-medium mt-0.5">
+              Ranked by percentage of eligible events attended since joining the association.
+            </p>
+          </div>
+          <span className="text-[11px] font-bold text-purple-700 bg-purple-50 px-2.5 py-1 rounded-full border border-purple-200/60">
+            Top 20 Authors
+          </span>
+        </div>
+        <div className="w-full h-[320px]">
+          {data.topParticipatingAuthors && data.topParticipatingAuthors.length > 0 ? (
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={data.topParticipatingAuthors} margin={{ top: 10, right: 15, left: -10, bottom: 65 }}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f0f0f0" />
+                <XAxis
+                  dataKey="name"
+                  fontSize={10}
+                  tick={{ fill: '#4B5563', fontWeight: 600 }}
+                  axisLine={false}
+                  tickLine={false}
+                  angle={-45}
+                  textAnchor="end"
+                  interval={0}
+                  height={75}
+                />
+                <YAxis
+                  fontSize={10}
+                  tick={{ fill: '#6B7280' }}
+                  axisLine={false}
+                  tickLine={false}
+                  domain={[0, 100]}
+                  tickFormatter={(v) => `${v}%`}
+                />
+                <RechartsTooltip
+                  cursor={{ fill: '#f3f4f6' }}
+                  contentStyle={{ borderRadius: '12px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)', fontSize: '11px' }}
+                  formatter={(value: any, _name: any, props: any) => [
+                    `${value}% (${props.payload.participated}/${props.payload.total} events)`,
+                    'Participation'
+                  ]}
+                />
+                <Bar dataKey="percentage" radius={[4, 4, 0, 0]}>
+                  {data.topParticipatingAuthors.map((_entry, index) => (
+                    <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          ) : (
+            <div className="h-full flex items-center justify-center text-gray-400 text-xs">
+              No participation data available.
             </div>
           )}
         </div>

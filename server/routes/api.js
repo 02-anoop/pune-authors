@@ -6441,7 +6441,13 @@ router.get('/api/author/group-analytics', verifyToken, async (req, res) => {
           aggRevenue: true,
           status: true,
           createdAt: true,
-          eventBooks: { select: { soldStock: true } }
+          eventBooks: {
+            select: {
+              soldStock: true,
+              overrideMrp: true,
+              book: { select: { mrp: true } }
+            }
+          }
         },
         orderBy: { id: 'asc' }
       }),
@@ -6588,8 +6594,31 @@ router.get('/api/author/group-analytics', verifyToken, async (req, res) => {
       .sort((a, b) => b.sales - a.sales)
       .slice(0, 6);
 
+    const validEvents = allEvents.filter(e => !e.isArchived && e.status !== 'Proposed' && e.status !== 'Rejected' && e.status !== 'Pending Approval');
+    const totalEventsOrganized = validEvents.length;
+    const totalBooksSoldEvents = validEvents.reduce((acc, evt) => {
+      const books = evt.aggSold != null ? evt.aggSold : (evt.status === 'Legacy Archive' ? 0 : (evt.eventBooks?.reduce((s, eb) => s + (eb.soldStock || 0), 0) || 0));
+      return acc + (Number(books) || 0);
+    }, 0);
+
+    const nowTime = Date.now();
+    const forthcomingEvents = validEvents.filter(e => {
+      if (!e.date) return false;
+      const d = new Date(e.date).getTime();
+      return !isNaN(d) && d > nowTime;
+    }).length;
+
+    const totalGrossRevenueEvents = validEvents.reduce((acc, evt) => {
+      const revenue = evt.aggRevenue != null ? evt.aggRevenue : (evt.status === 'Legacy Archive' ? 0 : (evt.eventBooks?.reduce((s, eb) => s + (eb.soldStock || 0) * ((parseFloat(eb.overrideMrp) || parseFloat(eb.book?.mrp)) || 0), 0) || 0));
+      return acc + (Number(revenue) || 0);
+    }, 0);
+
     const result = {
       kpis: {
+        totalEventsOrganized,
+        totalBooksSold: totalBooksSoldEvents,
+        forthcomingEvents,
+        totalGrossRevenue: totalGrossRevenueEvents,
         totalAuthors: allAuthors.length,
         totalBooks: allBooks.length,
         totalBookFairs,
@@ -6598,8 +6627,7 @@ router.get('/api/author/group-analytics', verifyToken, async (req, res) => {
         totalOtherLibraries,
         totalRevenue,
         delayedOrdersRate,
-        pendingOrdersCount,
-        totalBooksSold
+        pendingOrdersCount
       },
       topParticipatingAuthors,
       categoryChartData,
