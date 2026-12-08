@@ -5118,7 +5118,8 @@ function EventsDashboard({ registrations, dashboardData, initialView = 'events' 
         const typeStr = evt.type || evt.eventType || 'Event';
         const statusStr = evt.status || (evt.isPast ? 'Past' : 'Upcoming');
         const partStr = evt.registration || 'N/A';
-        const payStr = evt.paymentStatus || '-';
+        const isFeeWaived = Boolean(evt.isFeeExempt || ((evt.paymentStatus === 'Paid' || evt.paymentStatus === 'Confirmed') && (!evt.amountPaid || Number(evt.amountPaid) === 0)));
+        const payStr = isFeeWaived ? 'Fee Waived' : (evt.paymentStatus || '-');
 
         const addedRow = sheet.addRow({
           name: evt.name || evt.title || 'Unknown',
@@ -5148,7 +5149,8 @@ function EventsDashboard({ registrations, dashboardData, initialView = 'events' 
 
         // Coloring Payment Status
         let payColor = 'FFFFFFFF';
-        if (payStr.toUpperCase() === 'PAID' || payStr.toUpperCase() === 'CONFIRMED') payColor = 'FF86EFAC'; // Light Green
+        if (payStr.toUpperCase() === 'FEE WAIVED') payColor = 'FFF3E8FF'; // Light Purple
+        else if (payStr.toUpperCase() === 'PAID' || payStr.toUpperCase() === 'CONFIRMED') payColor = 'FF86EFAC'; // Light Green
         else if (payStr.toUpperCase() === 'UNPAID') payColor = 'FFFCA5A5'; // Light Red
         else if (payStr.toUpperCase() === 'PENDING') payColor = 'FFFEF08A'; // Yellow
         addedRow.getCell('payment').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: payColor } };

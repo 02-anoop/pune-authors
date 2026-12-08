@@ -5433,8 +5433,62 @@ const totalAuthorsBase = eventRegistrations.length;
         return;
       }
 
-      const totalParticipants = selectedEventBreakdown.aggAuthors ? Number(selectedEventBreakdown.aggAuthors) : eventRegistrations.length;
-      const totalBooksListed = eventRegistrations.reduce(
+      const nonParticipatingStatuses = [
+        "Pending",
+        "Pending Approval",
+        "Awaiting Approval",
+        "Declined",
+        "Declined Invitation",
+        "Rejected",
+      ];
+      const exemptList = selectedEventBreakdown?.exemptAuthorIds;
+      const exemptIds: number[] = Array.isArray(exemptList)
+        ? exemptList.map(Number)
+        : typeof exemptList === "string"
+          ? (() => {
+              try {
+                return JSON.parse(exemptList || "[]").map(Number);
+              } catch {
+                return [];
+              }
+            })()
+          : [];
+
+      const isRegFeeExempt = (reg: any, authorObj?: any) => {
+        const aid = Number(reg?.authorId || authorObj?.id || reg?.author?.id || reg?.id);
+        return Boolean(
+          reg?.isFeeExempt ||
+          reg?.feeWaived ||
+          authorObj?.isFeeExempt ||
+          reg?.author?.isFeeExempt ||
+          selectedEventBreakdown?.isFeeExempt ||
+          exemptIds.includes(aid)
+        );
+      };
+
+      const participatingRegistrations = eventRegistrations.filter((reg: any) => {
+        if (!reg || nonParticipatingStatuses.includes(reg.optInStatus)) return false;
+        const isExempt = isRegFeeExempt(reg);
+        const isPaid = reg.paymentStatus === "Paid" || reg.paymentStatus === "Confirmed";
+        const hasBooks = Array.isArray(reg.books) && reg.books.length > 0;
+        const hasManual = (reg.manualTotalListed || 0) > 0 || (reg.manualTotalSold || 0) > 0;
+        if (
+          reg.optInStatus === "Approved" &&
+          !isExempt &&
+          !isPaid &&
+          !hasBooks &&
+          !hasManual &&
+          Number(selectedEventBreakdown?.registrationFee || 0) > 0
+        ) {
+          return false;
+        }
+        return true;
+      });
+
+      const totalParticipants = selectedEventBreakdown.aggAuthors
+        ? Number(selectedEventBreakdown.aggAuthors)
+        : participatingRegistrations.length;
+      const totalBooksListed = participatingRegistrations.reduce(
         (acc: number, a: any) =>
           acc +
           (a.books?.reduce(
@@ -5445,58 +5499,53 @@ const totalAuthorsBase = eventRegistrations.length;
             0),
         0,
       );
-      const totalBooksSold = selectedEventBreakdown.aggSold ? Number(selectedEventBreakdown.aggSold) : eventRegistrations.reduce(
-        (acc: number, a: any) =>
-          acc +
-          (a.books && a.books.length > 0
-            ? a.books.reduce((s: number, b: any) => s + (b.soldStock || 0), 0)
-            : a.manualTotalSold || 0),
-        0,
-      );
-      const totalSalesRevenue = selectedEventBreakdown.aggRevenue ? Number(selectedEventBreakdown.aggRevenue) : eventRegistrations.reduce(
-        (acc: number, a: any) =>
-          acc +
-          (a.books && a.books.length > 0
-            ? a.books.reduce(
-                (s: number, b: any) =>
-                  s +
-                  (b.soldStock || 0) *
-                    (parseFloat(b.overrideMrp || b.book?.mrp || b.mrp) || 0),
-                0,
-              )
-            : a.manualTotalRevenue || 0),
-        0,
-      );
-      const totalFeesReceived = eventRegistrations.reduce(
+      const totalBooksSold = selectedEventBreakdown.aggSold
+        ? Number(selectedEventBreakdown.aggSold)
+        : participatingRegistrations.reduce(
+            (acc: number, a: any) =>
+              acc +
+              (a.books && a.books.length > 0
+                ? a.books.reduce((s: number, b: any) => s + (b.soldStock || 0), 0)
+                : a.manualTotalSold || 0),
+            0,
+          );
+      const totalSalesRevenue = selectedEventBreakdown.aggRevenue
+        ? Number(selectedEventBreakdown.aggRevenue)
+        : participatingRegistrations.reduce(
+            (acc: number, a: any) =>
+              acc +
+              (a.books && a.books.length > 0
+                ? a.books.reduce(
+                    (s: number, b: any) =>
+                      s +
+                      (b.soldStock || 0) *
+                        (parseFloat(b.overrideMrp || b.book?.mrp || b.mrp) || 0),
+                    0,
+                  )
+                : a.manualTotalRevenue || 0),
+            0,
+          );
+      const totalFeesReceived = participatingRegistrations.reduce(
         (acc: number, a: any) => {
-          const exemptList = selectedEventBreakdown?.exemptAuthorIds;
-          let isExempt = Boolean(a.isFeeExempt || a.feeWaived || selectedEventBreakdown?.isFeeExempt);
-          if (!isExempt && exemptList) {
-            const list = Array.isArray(exemptList) ? exemptList : (typeof exemptList === 'string' ? JSON.parse(exemptList || '[]') : []);
-            if (list.map(Number).includes(Number(a.authorId || a.id || a.author?.id))) {
-              isExempt = true;
-            }
-          }
-          if (isExempt) return acc;
+          if (isRegFeeExempt(a)) return acc;
           const isPaid = a.paymentStatus === "Paid" || a.paymentStatus === "Confirmed";
           if (!isPaid) return acc;
-          const fee = a.amountPaid != null && a.amountPaid !== "" && !isNaN(parseFloat(a.amountPaid))
-            ? parseFloat(a.amountPaid)
-            : parseFloat(selectedEventBreakdown.registrationFee || 0);
-          return acc + (!isNaN(fee) ? fee : 0);
+          const fee =
+            a.amountPaid != null && a.amountPaid !== "" && !isNaN(parseFloat(a.amountPaid))
+              ? parseFloat(a.amountPaid)
+              : parseFloat(selectedEventBreakdown.registrationFee || 0);
+          return acc + (!isNaN(fee) && fee > 0 ? fee : 0);
         },
         0,
       );
 
       const ExcelJS = (await import("exceljs")).default;
-      const { saveAs } = await import("file-saver");
       const workbook = new ExcelJS.Workbook();
       const sheet = workbook.addWorksheet("Event Report");
 
       // Title & Summary styling
-      sheet.mergeCells("A1:O1");
-      sheet.getCell("A1").value =
-        `Event Report: ${selectedEventBreakdown.name}`;
+      sheet.mergeCells("A1:H1");
+      sheet.getCell("A1").value = `Event Report: ${selectedEventBreakdown.name}`;
       sheet.getCell("A1").font = {
         size: 12,
         bold: true,
@@ -5506,7 +5555,7 @@ const totalAuthorsBase = eventRegistrations.length;
         type: "pattern",
         pattern: "solid",
         fgColor: { argb: "FF00FFFF" },
-      }; // Cyan
+      };
       sheet.getCell("A1").alignment = {
         horizontal: "center",
         vertical: "middle",
@@ -5519,8 +5568,7 @@ const totalAuthorsBase = eventRegistrations.length;
       };
 
       sheet.getCell("A2").value = "Date/Duration:";
-      sheet.getCell("B2").value =
-        `${selectedEventBreakdown.date} / ${selectedEventBreakdown.duration}`;
+      sheet.getCell("B2").value = `${selectedEventBreakdown.date} / ${selectedEventBreakdown.duration || "N/A"}`;
 
       sheet.addRow([]);
       sheet.getCell("A4").value = "Total Participants:";
@@ -5540,35 +5588,27 @@ const totalAuthorsBase = eventRegistrations.length;
 
       sheet.addRow([]);
 
-      // Headers
+      // Headers matching the clean report format + Payment Status / Fees Paid
       const headers = [
         "S.No",
-        "Author Name",
-        "Phone",
-        "Email",
-        "Participated",
-        "Payment Status",
-        "Fees Paid",
         "Book Title",
         "MRP",
-        "Copies Received",
-        "Copies Sold",
-        "Revenue",
-        "Balance Remaining",
+        "Author Name",
+        "No of Copies received",
+        "No of Copies Sold",
+        "Payment Status",
+        "Fees Paid",
       ];
 
-      eventUniqueDates.forEach((date, i) => {
-        headers.push(`Day ${i + 1} (${date})`);
-      });
-
       const headerRow = sheet.addRow(headers);
+      headerRow.height = 30;
       headerRow.eachCell((cell) => {
         cell.font = { bold: true, color: { argb: "FF000000" } };
         cell.fill = {
           type: "pattern",
           pattern: "solid",
           fgColor: { argb: "FFFFFF00" },
-        }; // Yellow
+        };
         cell.alignment = {
           horizontal: "center",
           vertical: "middle",
@@ -5583,229 +5623,142 @@ const totalAuthorsBase = eventRegistrations.length;
       });
 
       let sNo = 1;
+      let totalCopiesReceived = 0;
+      let totalCopiesSold = 0;
 
-      authors.forEach((author: any) => {
-        const reg = eventRegistrations.find(
-          (r: any) =>
-            r.author?.id === author.id ||
-            r.authorId === author.id ||
-            r.id === author.id,
-        );
-        const isExempt = Boolean(
-          reg?.isFeeExempt ||
-          author?.isFeeExempt ||
-          selectedEventBreakdown?.isFeeExempt ||
-          (selectedEventBreakdown?.exemptAuthorIds && Array.isArray(selectedEventBreakdown.exemptAuthorIds) && (
-            selectedEventBreakdown.exemptAuthorIds.includes(author.id) ||
-            selectedEventBreakdown.exemptAuthorIds.includes(reg?.authorId)
-          ))
-        );
-        const isPaid = !isExempt && (reg?.paymentStatus === "Paid" || reg?.paymentStatus === "Confirmed");
+      const styleDataRow = (row: any, statusVal: string) => {
+        row.eachCell((cell: any, colNumber: number) => {
+          cell.border = {
+            top: { style: "thin" },
+            bottom: { style: "thin" },
+            left: { style: "thin" },
+            right: { style: "thin" },
+          };
+          cell.font = { color: { argb: "FF000000" } };
+          cell.alignment = {
+            horizontal: colNumber === 2 || colNumber === 4 ? "left" : "center",
+            vertical: "middle",
+          };
+          if (colNumber === 7) {
+            if (statusVal === "Fee Waived") {
+              cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF3E8FF" } };
+              cell.font = { bold: true, color: { argb: "FF6B21A8" } };
+            } else if (statusVal === "Paid" || statusVal === "Confirmed") {
+              cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE8F5E9" } };
+              cell.font = { bold: true, color: { argb: "FF166534" } };
+            } else if (statusVal === "Unpaid" || statusVal === "Pending" || statusVal === "Pending Verification") {
+              cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFF9C4" } };
+            }
+          }
+        });
+      };
+
+      participatingRegistrations.forEach((reg: any) => {
+        const authorObj =
+          reg.author ||
+          authors.find(
+            (a: any) =>
+              a.id === reg.authorId ||
+              a.id === reg.author?.id ||
+              a.id === reg.id,
+          );
+        const isExempt = isRegFeeExempt(reg, authorObj);
+        const isPaid =
+          !isExempt &&
+          (reg?.paymentStatus === "Paid" || reg?.paymentStatus === "Confirmed");
         const amountPaid = isExempt
           ? 0
-          : (isPaid
-              ? (reg?.amountPaid != null && reg.amountPaid !== "" && !isNaN(parseFloat(reg.amountPaid))
-                  ? parseFloat(reg.amountPaid)
-                  : (selectedEventBreakdown.registrationFee || 0))
-              : 0);
-        const paymentStatus = reg?.paymentStatus || "NA";
-        const authorName = author.name || "";
-        const phone = author.phone || "NA";
-        const email = author.email || "NA";
+          : isPaid
+            ? reg?.amountPaid != null &&
+              reg.amountPaid !== "" &&
+              !isNaN(parseFloat(reg.amountPaid))
+              ? parseFloat(reg.amountPaid)
+              : parseFloat(selectedEventBreakdown.registrationFee || 0) || 0
+            : 0;
+        const paymentStatus = isExempt
+          ? "Fee Waived"
+          : isPaid && amountPaid === 0
+            ? "Fee Waived"
+            : reg?.paymentStatus || "Unpaid";
+        const authorName = authorObj?.name || reg?.authorName || "Unknown";
 
-        if (reg && reg.books && reg.books.length > 0) {
-          reg.books.forEach((b: any) => {
+        if (reg.books && reg.books.length > 0) {
+          reg.books.forEach((b: any, bIdx: number) => {
             const title = b.book?.title || b.title || "Unknown";
-            const mrp = b.overrideMrp || b.book?.mrp || b.mrp || 0;
-            const listed = b.listedStock || 0;
-            const sold = b.soldStock || 0;
-            const balance = listed - sold;
-            const revenue = sold * (parseFloat(mrp) || 0);
+            const mrp = parseFloat(b.overrideMrp || b.book?.mrp || b.mrp || 0) || 0;
+            const listed = Number(b.listedStock) || 0;
+            const sold = Number(b.soldStock) || 0;
+            totalCopiesReceived += listed;
+            totalCopiesSold += sold;
 
-            const rowData = [
+            const addedRow = sheet.addRow([
               sNo,
-              authorName,
-              phone,
-              email,
-              "Yes",
-              paymentStatus,
-              amountPaid,
               title,
               mrp,
+              authorName,
               listed,
               sold,
-              revenue,
-              balance,
-            ];
-
-            eventUniqueDates.forEach((date) => {
-              rowData.push(b.dailySales?.[date] || 0);
-            });
-
-            const addedRow = sheet.addRow(rowData);
-            addedRow.eachCell((cell, colNumber) => {
-              cell.border = {
-                top: { style: "thin" },
-                bottom: { style: "thin" },
-                left: { style: "thin" },
-                right: { style: "thin" },
-              };
-              const isPart = addedRow.getCell(5).value === "Yes";
-              
-              // Base vibrant column colors
-              if (colNumber >= 1 && colNumber <= 4) {
-                cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE0F7FA" } }; // Bright Cyan
-              } else if (colNumber >= 8 && colNumber <= 9) {
-                cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF3E5F5" } }; // Bright Purple
-              } else if (colNumber >= 10 && colNumber <= 11) {
-                cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFE0B2" } }; // Bright Orange
-              } else if (colNumber >= 12 && colNumber <= 13) {
-                cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFF59D" } }; // Bright Yellow
-              } else if (colNumber > 13) {
-                cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF80CBC4" } }; // Bright Teal
-              }
-
-              // Participation status overrides
-              if (isPart && colNumber >= 5 && colNumber <= 7) {
-                cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF81C784" } }; // Bright Green
-              } else if (!isPart && colNumber >= 5 && colNumber <= 9) {
-                cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE57373" } }; // Bright Red
-              }
-            });
+              paymentStatus,
+              bIdx === 0 ? amountPaid : "",
+            ]);
+            styleDataRow(addedRow, paymentStatus);
             sNo++;
           });
-        } else if (reg) {
-          const listed = reg.manualTotalListed || "NA";
-          const sold = reg.manualTotalSold || 0;
-          const revenue = reg.manualTotalRevenue || 0;
-          const rowData = [
+        } else {
+          const listed = Number(reg.manualTotalListed) || 0;
+          const sold = Number(reg.manualTotalSold) || 0;
+          totalCopiesReceived += listed;
+          totalCopiesSold += sold;
+
+          const addedRow = sheet.addRow([
             sNo,
+            reg.manualTotalSold > 0 || reg.manualTotalListed > 0 ? "Summary Entry" : "No Books Listed",
+            "-",
             authorName,
-            phone,
-            email,
-            "Yes",
-            paymentStatus,
-            amountPaid,
-            "NA",
-            "NA",
             listed,
             sold,
-            revenue,
-            "NA",
-          ];
-          eventUniqueDates.forEach(() => rowData.push("NA"));
-          const addedRow = sheet.addRow(rowData);
-          addedRow.eachCell((cell, colNumber) => {
-            cell.border = {
-              top: { style: "thin" },
-              bottom: { style: "thin" },
-              left: { style: "thin" },
-              right: { style: "thin" },
-            };
-            if (colNumber === 5) {
-              cell.fill = {
-                type: "pattern",
-                pattern: "solid",
-                fgColor: {
-                  argb: cell.value === "Yes" ? "FFCCFFCC" : "FFFFCCCC",
-                },
-              };
-            } else if (colNumber === 6) {
-              if (cell.value === "Paid" || cell.value === "Confirmed")
-                cell.fill = {
-                  type: "pattern",
-                  pattern: "solid",
-                  fgColor: { argb: "FFCCFFCC" },
-                };
-              else if (cell.value === "Pending")
-                cell.fill = {
-                  type: "pattern",
-                  pattern: "solid",
-                  fgColor: { argb: "FFFFFF99" },
-                };
-              else if (cell.value === "NA")
-                cell.fill = {
-                  type: "pattern",
-                  pattern: "solid",
-                  fgColor: { argb: "FFFFCCCC" },
-                };
-            } else if (colNumber === 9) {
-              if (cell.value === "NA")
-                cell.fill = {
-                  type: "pattern",
-                  pattern: "solid",
-                  fgColor: { argb: "FFFFCCCC" },
-                };
-            }
-          });
-          sNo++;
-        } else {
-          const rowData = [
-            sNo,
-            authorName,
-            phone,
-            email,
-            "No",
-            "NA",
-            0,
-            "NA",
-            "NA",
-            0,
-            0,
-            0,
-            0,
-          ];
-          eventUniqueDates.forEach(() => rowData.push("NA"));
-          const addedRow = sheet.addRow(rowData);
-          addedRow.eachCell((cell, colNumber) => {
-            cell.border = {
-              top: { style: "thin" },
-              bottom: { style: "thin" },
-              left: { style: "thin" },
-              right: { style: "thin" },
-            };
-            if (colNumber === 5) {
-              cell.fill = {
-                type: "pattern",
-                pattern: "solid",
-                fgColor: {
-                  argb: cell.value === "Yes" ? "FFCCFFCC" : "FFFFCCCC",
-                },
-              };
-            } else if (colNumber === 6) {
-              if (cell.value === "Paid" || cell.value === "Confirmed")
-                cell.fill = {
-                  type: "pattern",
-                  pattern: "solid",
-                  fgColor: { argb: "FFCCFFCC" },
-                };
-              else if (cell.value === "Pending")
-                cell.fill = {
-                  type: "pattern",
-                  pattern: "solid",
-                  fgColor: { argb: "FFFFFF99" },
-                };
-              else if (cell.value === "NA")
-                cell.fill = {
-                  type: "pattern",
-                  pattern: "solid",
-                  fgColor: { argb: "FFFFCCCC" },
-                };
-            } else if (colNumber === 9) {
-              if (cell.value === "NA")
-                cell.fill = {
-                  type: "pattern",
-                  pattern: "solid",
-                  fgColor: { argb: "FFFFCCCC" },
-                };
-            }
-          });
+            paymentStatus,
+            amountPaid,
+          ]);
+          styleDataRow(addedRow, paymentStatus);
           sNo++;
         }
       });
 
+      // Totals Row (Yellow highlight matching template)
+      const totalRow = sheet.addRow([
+        "",
+        "",
+        "",
+        "Total",
+        totalCopiesReceived,
+        totalCopiesSold,
+        "",
+        totalFeesReceived,
+      ]);
+      totalRow.eachCell((cell, colNumber) => {
+        cell.font = { bold: true, color: { argb: "FF000000" } };
+        cell.border = {
+          top: { style: "thin" },
+          bottom: { style: "thin" },
+          left: { style: "thin" },
+          right: { style: "thin" },
+        };
+        if (colNumber === 4) {
+          cell.alignment = { horizontal: "right", vertical: "middle" };
+        } else if (colNumber === 5 || colNumber === 6 || colNumber === 8) {
+          cell.fill = {
+            type: "pattern",
+            pattern: "solid",
+            fgColor: { argb: "FFFFFF00" },
+          };
+          cell.alignment = { horizontal: "center", vertical: "middle" };
+        }
+      });
+
+      const colWidths = [8, 34, 10, 26, 20, 18, 18, 14];
       sheet.columns.forEach((col, i) => {
-        col.width = i === 1 || i === 3 || i === 7 ? 30 : 15;
+        col.width = colWidths[i] || 15;
       });
 
       workbook.xlsx.writeBuffer().then((buffer) => {
