@@ -1670,11 +1670,22 @@ router.put('/api/admin/authors/:id/full-update-and-approve', verifyToken, isAdmi
       qualificationsArray.push({ qualification, institution, subject });
     }
 
+    const safeParseJson = (val, fallback) => {
+      if (!val) return fallback;
+      if (typeof val === 'object') return val;
+      try {
+        const parsedVal = JSON.parse(val);
+        return parsedVal && typeof parsedVal === 'object' ? parsedVal : fallback;
+      } catch (e) {
+        return fallback;
+      }
+    };
+
     let photoUrl = req.body.photoUrl || author.photoUrl;
     let paymentScreenshotUrl = req.body.paymentScreenshotUrl || author.paymentScreenshot;
     let qrCodeUrl = req.body.qrCodeUrl || author.qrCodeUrl;
-    let covers = req.body.covers ? JSON.parse(req.body.covers) : {};
-    let backCovers = req.body.backCovers ? JSON.parse(req.body.backCovers) : {};
+    let covers = safeParseJson(req.body.covers, {});
+    let backCovers = safeParseJson(req.body.backCovers, {});
 
     // Copy existing certificates
     let existingQuals = [];
@@ -1733,11 +1744,17 @@ router.put('/api/admin/authors/:id/full-update-and-approve', verifyToken, isAdmi
         ...(paymentScreenshotUrl ? { paymentScreenshot: paymentScreenshotUrl } : {}),
         qualification: finalQualificationString,
         age: dob, experience, skills, hobbies, whyJoining, aadharNumber, address, district, pincode, dob, skillsJson: (() => { try { return JSON.parse(skills) } catch (e) { return [] } })(), hobbiesJson: (() => { try { return JSON.parse(hobbies) } catch (e) { return [] } })(), qualificationsJson: qualificationsArray,
-        ...(groupJoiningDate !== undefined && { groupJoiningDate: groupJoiningDate ? new Date(groupJoiningDate) : null }),
+        ...(groupJoiningDate !== undefined && {
+          groupJoiningDate: (() => {
+            if (!groupJoiningDate) return null;
+            const parsedDate = new Date(groupJoiningDate);
+            return isNaN(parsedDate.getTime()) ? null : parsedDate;
+          })()
+        }),
         status: nextStatus,
         rejectionReason: null,
         extraData: (() => {
-          let parsed = extraData ? JSON.parse(extraData) : (author.extraData || {});
+          let parsed = { ...(extraData ? safeParseJson(extraData, {}) : safeParseJson(author.extraData, {})) };
           if (linkedin) parsed.linkedin = linkedin;
           if (youtube) parsed.youtube = youtube;
           if (conflictOfInterestSignature) parsed.conflictOfInterestSignature = conflictOfInterestSignature;
@@ -1759,20 +1776,34 @@ router.put('/api/admin/authors/:id/full-update-and-approve', verifyToken, isAdmi
 
     for (let i = 0; i < booksArray.length; i++) {
       const b = booksArray[i];
+      if (!b) continue;
       const bId = parseInt(b.id);
       const existingBook = !isNaN(bId) ? author.books.find(eb => eb.id === bId) : null;
+      const parsedMrp = parseFloat(b.mrp);
+      const parsedStock = parseInt(b.stock);
       const bookData = {
-        title: b.title, subtitle: b.subtitle, genre: b.genre, subGenre: b.subGenre,
-        synopsis: b.synopsis,
-        purpose: b.purpose, pages: parseInt(b.pages) || null, mrp: parseFloat(b.mrp) || 0,
-        stock: parseInt(b.stock) || 0, language: b.language, isbn: b.isbn,
-        publisher: b.publisher, publicationDate: b.publicationDate, edition: b.edition, format: b.format, printFormat: b.printFormat
+        title: b.title || existingBook?.title || 'Untitled',
+        subtitle: b.subtitle || '',
+        genre: b.genre || existingBook?.genre || 'General',
+        subGenre: b.subGenre || '',
+        synopsis: b.synopsis || existingBook?.synopsis || 'NA',
+        purpose: b.purpose || existingBook?.purpose || 'NA',
+        pages: parseInt(b.pages) || null,
+        mrp: !isNaN(parsedMrp) ? parsedMrp : (existingBook?.mrp ?? 0),
+        stock: !isNaN(parsedStock) ? parsedStock : (existingBook?.stock ?? 0),
+        language: b.language || existingBook?.language || 'English',
+        isbn: b.isbn || '',
+        publisher: b.publisher || '',
+        publicationDate: b.publicationDate || '',
+        edition: b.edition || '',
+        format: b.format || '',
+        printFormat: b.printFormat || ''
       };
-      if (covers[i] || (i === 0 && covers[0])) {
-        bookData.coverUrl = covers[i] || covers[0];
+      if (covers[i]) {
+        bookData.coverUrl = covers[i];
       }
-      if (backCovers[i] || (i === 0 && backCovers[0])) {
-        bookData.backCoverUrl = backCovers[i] || backCovers[0];
+      if (backCovers[i]) {
+        bookData.backCoverUrl = backCovers[i];
       }
       const nextBookStatus = canActivateNow ? 'Approved' : 'Pending';
       if (existingBook) {

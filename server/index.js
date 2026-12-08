@@ -328,6 +328,13 @@ setInterval(async () => {
   }
 }, 60 * 60 * 1000); // 1 hour
 
+// Global error handler so middleware/upload errors return JSON instead of raw HTML 500
+app.use((err, req, res, next) => {
+  console.error('[Unhandled Server Error]', err);
+  if (res.headersSent) return next(err);
+  res.status(err.status || 500).json({ error: err.message || 'Internal server error' });
+});
+
 // Start server
 app.listen(PORT, () => {
   console.log(`Server is running on port ${PORT}`);

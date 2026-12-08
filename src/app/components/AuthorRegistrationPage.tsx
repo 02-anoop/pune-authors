@@ -1757,7 +1757,19 @@ export function AuthorRegistrationPage({ initialData, isReapply = false, onReapp
                         <button type="button" onClick={() => handleEditAddedBook(idx)} className="flex-shrink-0 w-7 h-7 rounded-full bg-blue-50 hover:bg-[#ebd8c0] text-blue-500 hover:text-blue-700 flex items-center justify-center transition-colors" title="Edit book">
                           <Edit className="w-3.5 h-3.5" />
                         </button>
-                        <button type="button" onClick={() => setBooks(books.filter((_, i2) => i2 !== idx))} className="flex-shrink-0 w-7 h-7 rounded-full bg-red-50 hover:bg-red-100 text-red-400 hover:text-red-600 flex items-center justify-center transition-colors" title="Remove book">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBooks(books.filter((_, i2) => i2 !== idx));
+                            if (editingBookIndexRef.current === idx) {
+                              editingBookIndexRef.current = null;
+                            } else if (editingBookIndexRef.current !== null && editingBookIndexRef.current > idx) {
+                              editingBookIndexRef.current -= 1;
+                            }
+                          }}
+                          className="flex-shrink-0 w-7 h-7 rounded-full bg-red-50 hover:bg-red-100 text-red-400 hover:text-red-600 flex items-center justify-center transition-colors"
+                          title="Remove book"
+                        >
                           <X className="w-3.5 h-3.5" />
                         </button>
                       </div>
@@ -2545,15 +2557,16 @@ export function AuthorRegistrationPage({ initialData, isReapply = false, onReapp
                       });
 
 
-                      const finalBooks = [...books];
+                      const rawFinalBooks = [...books];
                       if (form.title && form.genre && form.mrp) {
                         const newBookData = { ...form, coverBlob, backCoverBlob, coverFileUrl, backCoverFileUrl };
-                        if (editingBookIndexRef.current !== null) {
-                          finalBooks[editingBookIndexRef.current] = { ...finalBooks[editingBookIndexRef.current], ...newBookData };
+                        if (editingBookIndexRef.current !== null && editingBookIndexRef.current < rawFinalBooks.length) {
+                          rawFinalBooks[editingBookIndexRef.current] = { ...rawFinalBooks[editingBookIndexRef.current], ...newBookData };
                         } else {
-                          finalBooks.push(newBookData);
+                          rawFinalBooks.push(newBookData);
                         }
                       }
+                      const finalBooks = rawFinalBooks.filter((b: any) => b && (b.title || b.id));
 
                       formData.append("books", JSON.stringify(finalBooks.map(b => {
                         let subGenre = b.subcategory;

@@ -28,21 +28,31 @@ SharpStorage.prototype._handleFile = function _handleFile(req, file, cb) {
       
     const finalPath = path.join(destination, filename);
     const outStream = fs.createWriteStream(finalPath);
-    
+    let settled = false;
+    const done = (err, info) => {
+      if (!settled) {
+        settled = true;
+        cb(err, info);
+      }
+    };
+
+    file.stream.on('error', done);
+    outStream.on('error', done);
+
     if (isImage) {
         let pipeline = sharp().resize({ width: 1920, withoutEnlargement: true });
         
         // Convert all images to WebP for massive space savings
         pipeline = pipeline.webp({ quality: 75 });
+        pipeline.on('error', done);
         
         file.stream.pipe(pipeline).pipe(outStream);
     } else {
         file.stream.pipe(outStream);
     }
 
-    outStream.on('error', cb);
     outStream.on('finish', function() {
-      cb(null, {
+      done(null, {
         destination: destination,
         filename: filename,
         path: finalPath,
