@@ -4152,9 +4152,13 @@ const totalAuthorsBase = eventRegistrations.length;
           if (isExempt) return acc;
           const isVerified = a.paymentStatus === "Paid" || a.paymentStatus === "Confirmed";
           if (!isVerified) return acc;
+          const fallbackFee =
+            selectedEventBreakdown?.feeType === "Per Title"
+              ? (parseFloat(selectedEventBreakdown.registrationFee || 0) || 0) * (a.books?.length || 0)
+              : parseFloat(selectedEventBreakdown.registrationFee || 0) || 0;
           const fee = a.amountPaid != null && a.amountPaid !== "" && !isNaN(parseFloat(a.amountPaid))
             ? parseFloat(a.amountPaid)
-            : parseFloat(selectedEventBreakdown.registrationFee || 0);
+            : fallbackFee;
           return acc + (!isNaN(fee) ? fee : 0);
         },
         0,
@@ -5525,16 +5529,42 @@ const totalAuthorsBase = eventRegistrations.length;
                 : a.manualTotalRevenue || 0),
             0,
           );
+      const getRegistrationPaymentDetails = (reg: any, authorObj?: any) => {
+        const isExempt = isRegFeeExempt(reg, authorObj);
+        const explicitAmount =
+          reg?.amountPaid != null &&
+          reg.amountPaid !== "" &&
+          !isNaN(parseFloat(reg.amountPaid))
+            ? parseFloat(reg.amountPaid)
+            : null;
+        const isPaid =
+          !isExempt &&
+          (reg?.paymentStatus === "Paid" || reg?.paymentStatus === "Confirmed");
+        const fallbackFee =
+          selectedEventBreakdown?.feeType === "Per Title"
+            ? (parseFloat(selectedEventBreakdown?.registrationFee || 0) || 0) *
+              (reg?.books?.length || 0)
+            : parseFloat(selectedEventBreakdown?.registrationFee || 0) || 0;
+        const amountPaid = isExempt
+          ? 0
+          : explicitAmount !== null
+            ? explicitAmount
+            : isPaid
+              ? fallbackFee
+              : 0;
+        const paymentStatus = isExempt
+          ? "Fee Waived"
+          : isPaid && amountPaid === 0
+            ? "Fee Waived"
+            : reg?.paymentStatus || "Unpaid";
+        return { isExempt, isPaid, amountPaid, paymentStatus };
+      };
+
       const totalFeesReceived = participatingRegistrations.reduce(
         (acc: number, a: any) => {
-          if (isRegFeeExempt(a)) return acc;
-          const isPaid = a.paymentStatus === "Paid" || a.paymentStatus === "Confirmed";
-          if (!isPaid) return acc;
-          const fee =
-            a.amountPaid != null && a.amountPaid !== "" && !isNaN(parseFloat(a.amountPaid))
-              ? parseFloat(a.amountPaid)
-              : parseFloat(selectedEventBreakdown.registrationFee || 0);
-          return acc + (!isNaN(fee) && fee > 0 ? fee : 0);
+          const { isExempt, isPaid, amountPaid } = getRegistrationPaymentDetails(a);
+          if (isExempt || (!isPaid && !(amountPaid > 0))) return acc;
+          return acc + (amountPaid > 0 ? amountPaid : 0);
         },
         0,
       );
@@ -5662,27 +5692,13 @@ const totalAuthorsBase = eventRegistrations.length;
               a.id === reg.author?.id ||
               a.id === reg.id,
           );
-        const isExempt = isRegFeeExempt(reg, authorObj);
-        const isPaid =
-          !isExempt &&
-          (reg?.paymentStatus === "Paid" || reg?.paymentStatus === "Confirmed");
-        const amountPaid = isExempt
-          ? 0
-          : isPaid
-            ? reg?.amountPaid != null &&
-              reg.amountPaid !== "" &&
-              !isNaN(parseFloat(reg.amountPaid))
-              ? parseFloat(reg.amountPaid)
-              : parseFloat(selectedEventBreakdown.registrationFee || 0) || 0
-            : 0;
-        const paymentStatus = isExempt
-          ? "Fee Waived"
-          : isPaid && amountPaid === 0
-            ? "Fee Waived"
-            : reg?.paymentStatus || "Unpaid";
+        const { amountPaid, paymentStatus } = getRegistrationPaymentDetails(reg, authorObj);
         const authorName = authorObj?.name || reg?.authorName || "Unknown";
 
         if (reg.books && reg.books.length > 0) {
+          let firstRowNum: number | null = null;
+          let lastRowNum: number | null = null;
+
           reg.books.forEach((b: any, bIdx: number) => {
             const title = b.book?.title || b.title || "Unknown";
             const mrp = parseFloat(b.overrideMrp || b.book?.mrp || b.mrp || 0) || 0;
@@ -5695,15 +5711,23 @@ const totalAuthorsBase = eventRegistrations.length;
               sNo,
               title,
               mrp,
-              authorName,
+              bIdx === 0 ? authorName : "",
               listed,
               sold,
-              paymentStatus,
+              bIdx === 0 ? paymentStatus : "",
               bIdx === 0 ? amountPaid : "",
             ]);
             styleDataRow(addedRow, paymentStatus);
+            if (firstRowNum === null) firstRowNum = addedRow.number;
+            lastRowNum = addedRow.number;
             sNo++;
           });
+
+          if (firstRowNum !== null && lastRowNum !== null && lastRowNum > firstRowNum) {
+            sheet.mergeCells(firstRowNum, 4, lastRowNum, 4);
+            sheet.mergeCells(firstRowNum, 7, lastRowNum, 7);
+            sheet.mergeCells(firstRowNum, 8, lastRowNum, 8);
+          }
         } else {
           const listed = Number(reg.manualTotalListed) || 0;
           const sold = Number(reg.manualTotalSold) || 0;
