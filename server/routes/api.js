@@ -29,6 +29,93 @@ const deleteCatalogueCache = () => {
   }
 };
 
+const getPaymentQrAttachment = () => {
+  const localQrCandidates = [
+    path.join(__dirname, '../utils/qr_code.jpeg'),
+    path.join(__dirname, '../uploads/qr_code.jpeg'),
+    path.join(__dirname, '../../public/qr_code.jpeg')
+  ];
+  const qrFilePath = localQrCandidates.find(p => fs.existsSync(p));
+  const qrUrl = qrFilePath ? 'cid:paa_qr_code' : 'https://puneauthorsassociation.com/qr_code.jpeg';
+  const emailOptions = qrFilePath
+    ? { attachments: [{ filename: 'qr_code.jpeg', path: qrFilePath, cid: 'paa_qr_code' }] }
+    : {};
+  return { qrUrl, emailOptions };
+};
+
+const invalidateAuthorAndAdminCaches = (email, includePublicCatalogue = true) => {
+  if (includePublicCatalogue) {
+    deleteCatalogueCache();
+    invalidateCache('books');
+    invalidateCache('public-stats');
+  }
+  invalidateCache('adminAuthors');
+  invalidateCache('admin:dashboard-stats');
+  if (email) {
+    invalidateCache(`author:dashboard:${email}`);
+    invalidateCache(`author:events:${email}`);
+    invalidateCache(`authorData_${email}`);
+  }
+};
+
+const notifyAdminsEmail = async (subject, heading, htmlBody) => {
+  if (typeof sendNotificationEmail !== 'function' || typeof emailWrap !== 'function' || typeof getAdminEmails !== 'function') return;
+  const adminEmails = getAdminEmails();
+  if (!adminEmails) return;
+  await sendNotificationEmail(adminEmails, subject, emailWrap(heading, htmlBody))
+    .catch(e => console.error('Failed to send admin intimation email:', e));
+};
+
+const sendAuthorProfileApprovedPaymentEmail = async (author) => {
+  if (!author?.email || typeof sendNotificationEmail !== 'function' || typeof emailWrap !== 'function') return;
+  const upiId = 'info@puneauthorsassociation.com';
+  const { qrUrl, emailOptions } = getPaymentQrAttachment();
+  const titleCount = Math.max(1, Array.isArray(author.books) ? author.books.length : (author.titleCount || 1));
+  const totalFee = 3000 * titleCount;
+  const formattedFee = totalFee.toLocaleString('en-IN');
+  const body = `
+    <div style="font-size: 15px; color: #222; line-height: 1.6;">
+      <p>Dear <strong>${author.name}</strong>,</p>
+      <p>Congratulations! Your author profile and book details have been <span style="color: #16a34a; font-weight: bold;">APPROVED</span> by the Pune Authors' Association editorial team.</p>
+      <div style="background: #fffbeb; border: 1.5px solid #fde68a; border-radius: 10px; padding: 18px; margin: 20px 0;">
+        <div style="border-bottom: 1px dashed #d97706; padding-bottom: 10px; margin-bottom: 12px;">
+          <span style="font-size: 13px; font-weight: bold; color: #92400e; text-transform: uppercase; letter-spacing: 0.5px;">One-Time Joining Fee: </span>
+          <span style="font-size: 20px; font-weight: 800; color: #b45309;">₹${formattedFee}</span>
+        </div>
+        <p style="margin: 0 0 12px; font-size: 13px; color: #78350f;">Calculated at <strong>₹3,000 per title</strong> (${titleCount} submitted title${titleCount > 1 ? 's' : ''} × ₹3,000).</p>
+        <div style="background: #ffffff; border: 1px solid #fef08a; border-radius: 8px; padding: 14px; text-align: center;">
+          <p style="margin: 0 0 10px; font-size: 12px; font-weight: bold; color: #1e293b; text-transform: uppercase;">Scan QR to Pay via Any UPI App (GPay / PhonePe / Paytm):</p>
+          <img src="${qrUrl}" alt="UPI QR Code" style="width: 150px; height: 150px; display: inline-block; border: 1px solid #e2e8f0; border-radius: 6px; padding: 4px; background: #fff;" />
+          <p style="margin: 10px 0 0; font-size: 13px; font-weight: bold; color: #0f172a;">UPI ID: <span style="font-family: monospace; background: #f1f5f9; padding: 3px 8px; border-radius: 4px; border: 1px solid #e2e8f0;">${upiId}</span></p>
+        </div>
+      </div>
+      <div style="background: #f0f9ff; border: 1px solid #bae6fd; border-radius: 8px; padding: 14px; margin: 18px 0;">
+        <h4 style="margin: 0 0 6px; font-size: 14px; color: #0369a1;">Final Step to Activate Your Account:</h4>
+        <ol style="margin: 0; padding-left: 20px; font-size: 13px; color: #0c4a6e; line-height: 1.6;">
+          <li>Pay <strong>₹${formattedFee}</strong> using the QR code or UPI ID above.</li>
+          <li>Take a screenshot of the payment receipt and note your <strong>Transaction ID / UTR</strong>.</li>
+          <li>Log in to your Author Dashboard to upload your Transaction ID and payment screenshot.</li>
+        </ol>
+      </div>
+      <div style="text-align: center; margin-top: 22px;">
+        <a href="https://puneauthorsassociation.com/login" style="background-color: #1e3a5f; color: #ffffff; padding: 12px 26px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block; font-size: 14px;">Login & Complete Payment</a>
+      </div>
+    </div>
+  `;
+  await sendNotificationEmail(
+    author.email,
+    'Profile Approved: Complete Payment to Activate Your PAA Membership',
+    emailWrap('Profile Approved — Payment Required', body),
+    emailOptions
+  );
+  notifyAdminsEmail(
+    `Author Profile Approved (Awaiting Payment): ${author.name}`,
+    'Author Profile Approved — Awaiting Payment',
+    `<p>Author profile for <strong>${author.name}</strong> (${author.email}) has been approved.</p>
+     <p>They have been intimated via email to pay the one-time joining fee of <strong>₹${formattedFee}</strong> (${titleCount} title${titleCount > 1 ? 's' : ''} × ₹3,000).</p>`
+  );
+};
+
 const parseEventDateHelper = (dStr) => {
   if (!dStr) return null;
   if (dStr instanceof Date) return isNaN(dStr.getTime()) ? null : dStr;
@@ -315,7 +402,7 @@ router.get('/api/books', async (req, res) => {
     isArchived: false,
     author: {
       isArchived: false,
-      status: { notIn: ['Archived', 'Rejected', 'Deletion Requested'] }
+      status: { in: ['Active', 'Added New Book', 'Edited'] }
     }
   };
   if (genre) where.genre = genre;
@@ -326,7 +413,7 @@ router.get('/api/books', async (req, res) => {
   });
 
   const filteredBooks = books.filter(b => {
-    if (!b.author || b.author.isArchived || ['Archived', 'Rejected', 'Deletion Requested'].includes(b.author.status)) return false;
+    if (!b.author || b.author.isArchived || !['Active', 'Added New Book', 'Edited'].includes(b.author.status)) return false;
     const extraData = b.author?.extraData;
     if (extraData && extraData.lateFines > 0 && extraData.fineDate) {
       const diffDays = (new Date().getTime() - new Date(extraData.fineDate).getTime()) / (1000 * 3600 * 24);
@@ -580,11 +667,6 @@ router.post('/api/authors/register', upload.any(), async (req, res) => {
 
     const finalQualificationString = JSON.stringify(qualificationsArray);
 
-    // Explicitly validate payment requirements
-    if (!paymentScreenshotUrl || !transactionId) {
-      return res.status(400).json({ error: 'Payment screenshot and Transaction ID are mandatory for registration.' });
-    }
-
     // Explicitly validate mandatory file uploads (cover, backCover, certificate)
     if (!covers[0]) {
       return res.status(400).json({ error: 'Book Front Cover is mandatory.' });
@@ -630,8 +712,8 @@ router.post('/api/authors/register', upload.any(), async (req, res) => {
           facebook: facebook || "",
           photoUrl: photoUrl || "",
           qrCodeUrl: qrCodeUrl || "",
-          transactionId: transactionId || "NA",
-          paymentScreenshot: paymentScreenshotUrl || "",
+          transactionId: transactionId || null,
+          paymentScreenshot: paymentScreenshotUrl || null,
           qualification: finalQualificationString,
           institution: "NA",
           subject: "NA",
@@ -701,14 +783,15 @@ router.post('/api/authors/register', upload.any(), async (req, res) => {
     invalidateCache('books');
 
     if (typeof sendNotificationEmail === 'function' && typeof emailWrap === 'function') {
+      const regTitlesCount = Math.max(1, booksArray.length);
+      const regTotalFee = (3000 * regTitlesCount).toLocaleString('en-IN');
       const emailContent = `
         <p>Dear ${author.name},</p>
         <p>Thank you for registering with the Pune Authors' Association.</p>
-        <p>Your profile has been created and is currently under admin review.</p>
-        <p>You will receive another email once your application is approved or rejected.</p>
-        <p>Dashboard access will be available only after your application has been approved.</p>
+        <p>Your profile and book details have been received and are currently under editorial review (5–7 working days).</p>
+        <p><strong>No payment is required right now.</strong> Once your profile is approved, you will receive an email with the payment QR code to complete the one-time joining fee of <strong>₹${regTotalFee}</strong> (₹3,000 per title × ${regTitlesCount} title${regTitlesCount > 1 ? 's' : ''}) and activate your membership.</p>
       `;
-      sendNotificationEmail(author.email, "Registration Received - PAA", emailWrap("Registration Received", emailContent));
+      sendNotificationEmail(author.email, "Application Received - PAA", emailWrap("Application Received", emailContent));
 
       const { getAdminEmails } = require('../utils/email');
       if (typeof getAdminEmails === 'function') {
@@ -829,7 +912,9 @@ router.put('/api/author/edit-profile-full', verifyToken, upload.any(), async (re
       where: { id: author.id },
       data: {
         name, phone, bio, penName, city, state, instagram, facebook,
-        photoUrl, qrCodeUrl, transactionId, paymentScreenshot: paymentScreenshotUrl,
+        photoUrl, qrCodeUrl,
+        ...(transactionId ? { transactionId } : {}),
+        ...(paymentScreenshotUrl ? { paymentScreenshot: paymentScreenshotUrl } : {}),
         qualification: finalQualificationString,
         age: dob, experience, skills, hobbies, whyJoining, aadharNumber, address, district, pincode, dob, skillsJson: (() => { try { return JSON.parse(skills) } catch (e) { return [] } })(), hobbiesJson: (() => { try { return JSON.parse(hobbies) } catch (e) { return [] } })(), qualificationsJson: qualificationsArray,
         ...(groupJoiningDate !== undefined && { groupJoiningDate: groupJoiningDate ? new Date(groupJoiningDate) : null }),
@@ -1061,7 +1146,9 @@ router.put('/api/author/reapply-full', verifyToken, upload.any(), async (req, re
       where: { id: author.id },
       data: {
         name, phone, bio, penName, city, state, instagram, facebook,
-        photoUrl, qrCodeUrl, transactionId, paymentScreenshot: paymentScreenshotUrl,
+        photoUrl, qrCodeUrl,
+        ...(transactionId ? { transactionId } : {}),
+        ...(paymentScreenshotUrl ? { paymentScreenshot: paymentScreenshotUrl } : {}),
         qualification: finalQualificationString,
         age: dob, experience, skills, hobbies, whyJoining, aadharNumber, address, district, pincode, dob, skillsJson: (() => { try { return JSON.parse(skills) } catch (e) { return [] } })(), hobbiesJson: (() => { try { return JSON.parse(hobbies) } catch (e) { return [] } })(), qualificationsJson: qualificationsArray, status: 'Pending',
         ...(groupJoiningDate !== undefined && { groupJoiningDate: groupJoiningDate ? new Date(groupJoiningDate) : null }),
@@ -1628,16 +1715,26 @@ router.put('/api/admin/authors/:id/full-update-and-approve', verifyToken, isAdmi
       });
     }
 
+    const wasEditing = author.status === 'Edited' || (author.extraData && author.extraData.hasPendingEdits);
+    const hasSubmittedPayment = Boolean(
+      (paymentScreenshotUrl && paymentScreenshotUrl !== 'NA' && transactionId && transactionId !== 'NA') ||
+      (author.extraData && author.extraData.registrationPaymentStatus === 'Paid')
+    );
+    const canActivateNow = wasEditing || author.status === 'Active' || author.status === 'Added New Book' || hasSubmittedPayment;
+    const nextStatus = canActivateNow ? 'Active' : 'Payment Pending';
+
     await prisma.author.update({
       where: { id },
       data: {
         name, phone, bio, penName, city, state, instagram, facebook,
         ...(newCleanEmail && { email: newCleanEmail }),
-        photoUrl, qrCodeUrl, transactionId, paymentScreenshot: paymentScreenshotUrl,
+        photoUrl, qrCodeUrl,
+        ...(transactionId ? { transactionId } : {}),
+        ...(paymentScreenshotUrl ? { paymentScreenshot: paymentScreenshotUrl } : {}),
         qualification: finalQualificationString,
         age: dob, experience, skills, hobbies, whyJoining, aadharNumber, address, district, pincode, dob, skillsJson: (() => { try { return JSON.parse(skills) } catch (e) { return [] } })(), hobbiesJson: (() => { try { return JSON.parse(hobbies) } catch (e) { return [] } })(), qualificationsJson: qualificationsArray,
         ...(groupJoiningDate !== undefined && { groupJoiningDate: groupJoiningDate ? new Date(groupJoiningDate) : null }),
-        status: 'Active',
+        status: nextStatus,
         rejectionReason: null,
         extraData: (() => {
           let parsed = extraData ? JSON.parse(extraData) : (author.extraData || {});
@@ -1648,6 +1745,7 @@ router.put('/api/admin/authors/:id/full-update-and-approve', verifyToken, isAdmi
           if (agreedToInfoDoc !== undefined) parsed.agreedToInfoDoc = agreedToInfoDoc === 'true' || agreedToInfoDoc === true;
           parsed.hasPendingEdits = false;
           parsed.isReapplied = false;
+          parsed.registrationPaymentStatus = canActivateNow ? 'Paid' : 'Unpaid';
           return parsed;
         })()
       }
@@ -1676,40 +1774,35 @@ router.put('/api/admin/authors/:id/full-update-and-approve', verifyToken, isAdmi
       if (backCovers[i] || (i === 0 && backCovers[0])) {
         bookData.backCoverUrl = backCovers[i] || backCovers[0];
       }
+      const nextBookStatus = canActivateNow ? 'Approved' : 'Pending';
       if (existingBook) {
-        await prisma.book.update({ where: { id: existingBook.id }, data: { ...bookData, status: 'Approved' } });
+        await prisma.book.update({ where: { id: existingBook.id }, data: { ...bookData, status: nextBookStatus } });
       } else {
-        await prisma.book.create({ data: { ...bookData, authorId: author.id, status: 'Approved' } });
+        await prisma.book.create({ data: { ...bookData, authorId: author.id, status: nextBookStatus } });
       }
     }
 
-    // Send approval email
-    const wasEditing = author.status === 'Edited' || (author.extraData && author.extraData.hasPendingEdits);
-    const emailContent = wasEditing ? `
-      <p>Dear ${author.name},</p>
-      <p>Your recent profile updates have been officially <strong>approved</strong> by the Pune Authors' Association editorial team.</p>
-      <p>Your updated information is now live on the platform.</p>
-    ` : `
-      <p>Dear ${author.name},</p>
-      <p>Congratulations! Your author profile has been officially approved by the Pune Authors' Association editorial team.</p>
-      <p>Your books are now live in the catalogue. You can log in to your dashboard to manage your inventory, track orders, and participate in upcoming events.</p>
-      <p>Welcome to the community!</p>
-    `;
-    if (typeof sendNotificationEmail === 'function' && typeof emailWrap === 'function') {
-      sendNotificationEmail(author.email, wasEditing ? "PAA Profile Updates Approved!" : "Welcome to PAA - Your Profile is Approved!", emailWrap(wasEditing ? "Updates Approved" : "Profile Approved", emailContent));
+    // Send appropriate email
+    if (nextStatus === 'Payment Pending') {
+      sendAuthorProfileApprovedPaymentEmail({ ...author, name: name || author.name, email: newCleanEmail || author.email, titleCount: Math.max(1, booksArray.length) }).catch(e => console.error('Failed to send profile approval payment email:', e));
+    } else {
+      const emailContent = wasEditing ? `
+        <p>Dear ${author.name},</p>
+        <p>Your recent profile updates have been officially <strong>approved</strong> by the Pune Authors' Association editorial team.</p>
+        <p>Your updated information is now live on the platform.</p>
+      ` : `
+        <p>Dear ${author.name},</p>
+        <p>Congratulations! Your author profile has been officially approved by the Pune Authors' Association editorial team.</p>
+        <p>Your books are now live in the catalogue. You can log in to your dashboard to manage your inventory, track orders, and participate in upcoming events.</p>
+        <p>Welcome to the community!</p>
+      `;
+      if (typeof sendNotificationEmail === 'function' && typeof emailWrap === 'function') {
+        sendNotificationEmail(newCleanEmail || author.email, wasEditing ? "PAA Profile Updates Approved!" : "Welcome to PAA - Your Profile is Approved!", emailWrap(wasEditing ? "Updates Approved" : "Profile Approved", emailContent));
+      }
     }
 
-    deleteCatalogueCache();
-    invalidateCache('books');
-    invalidateCache('adminAuthors');
-    invalidateCache('public-stats');
-    invalidateCache('admin:dashboard-stats');
-    if (author.email) {
-      invalidateCache(`author:dashboard:${author.email}`);
-      invalidateCache(`author:events:${author.email}`);
-      invalidateCache(`authorData_${author.email}`);
-    }
-    res.json({ success: true });
+    invalidateAuthorAndAdminCaches(newCleanEmail || author.email, nextStatus === 'Active');
+    res.json({ success: true, status: nextStatus });
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: 'Approve and update failed', details: error.message });
@@ -1717,68 +1810,256 @@ router.put('/api/admin/authors/:id/full-update-and-approve', verifyToken, isAdmi
 });
 
 router.post('/api/admin/authors/:id/approve', verifyToken, isAdmin, async (req, res) => {
-  const id = parseInt(req.params.id);
-  const existingAuthor = await prisma.author.findUnique({ where: { id } });
+  try {
+    const id = parseInt(req.params.id);
+    const existingAuthor = await prisma.author.findUnique({ where: { id } });
+    if (!existingAuthor) return res.status(404).json({ error: 'Author not found' });
 
-  let extraData = {};
-  if (existingAuthor.extraData) {
-    extraData = typeof existingAuthor.extraData === 'string' ? JSON.parse(existingAuthor.extraData) : existingAuthor.extraData;
+    let extraData = {};
+    if (existingAuthor.extraData) {
+      extraData = typeof existingAuthor.extraData === 'string' ? JSON.parse(existingAuthor.extraData) : existingAuthor.extraData;
+    }
+    const wasEdited = extraData.hasPendingEdits || existingAuthor.status === 'Edited';
+    const wasReapplied = extraData.isReapplied;
+
+    const pendingBooksCount = await prisma.book.count({ where: { authorId: id, status: 'Pending' } });
+    const isNewBookApproval = pendingBooksCount > 0 && (existingAuthor.status === 'Active' || existingAuthor.status === 'Added New Book') && !wasEdited && !wasReapplied;
+
+    const hasSubmittedPayment = Boolean(
+      (existingAuthor.paymentScreenshot && existingAuthor.transactionId && existingAuthor.transactionId !== 'NA') ||
+      extraData.registrationPaymentStatus === 'Paid'
+    );
+    const canActivateNow = wasEdited || isNewBookApproval || existingAuthor.status === 'Active' || hasSubmittedPayment;
+    const nextStatus = canActivateNow ? 'Active' : 'Payment Pending';
+
+    extraData.hasPendingEdits = false;
+    extraData.originalProfileData = {};
+    extraData.isReapplied = false;
+    extraData.registrationPaymentStatus = canActivateNow ? 'Paid' : 'Unpaid';
+
+    const author = await prisma.author.update({
+      where: { id },
+      data: { status: nextStatus, rejectionReason: null, extraData: extraData },
+      include: { books: { where: { isArchived: false } } }
+    });
+
+    if (canActivateNow) {
+      await prisma.book.updateMany({
+        where: { authorId: id, status: 'Pending' },
+        data: { status: 'Approved' }
+      });
+    }
+
+    if (nextStatus === 'Payment Pending') {
+      sendAuthorProfileApprovedPaymentEmail(author).catch(e => console.error('Failed to send profile approval payment email:', e));
+    } else if (isNewBookApproval) {
+      const emailContent = `
+        <p>Dear ${author.name},</p>
+        <p>Great news! Your newly submitted book has been officially <strong>approved</strong> by the Pune Authors' Association editorial team.</p>
+        <p>Your book is now live in the catalogue. You can log in to your dashboard to manage your inventory.</p>
+      `;
+      if (typeof sendNotificationEmail === 'function' && typeof emailWrap === 'function') {
+        sendNotificationEmail(author.email, "New Book Approved - PAA", emailWrap("Book Approved", emailContent));
+      }
+    } else if (wasEdited || wasReapplied) {
+      const emailContent = `
+        <p>Dear ${author.name},</p>
+        <p>Your recent profile updates have been officially approved by the Pune Authors' Association editorial team.</p>
+        <p>Your changes are now live. You can log in to your dashboard to manage your inventory and profile.</p>
+      `;
+      if (typeof sendNotificationEmail === 'function' && typeof emailWrap === 'function') {
+        sendNotificationEmail(author.email, "Profile Edits Approved!", emailWrap("Edits Approved", emailContent));
+      }
+    } else {
+      const emailContent = `
+        <p>Dear ${author.name},</p>
+        <p>Congratulations! Your author profile has been officially approved by the Pune Authors' Association editorial team.</p>
+        <p>Your books are now live in the catalogue. You can log in to your dashboard to manage your inventory, track orders, and participate in upcoming events.</p>
+        <p>Welcome to the community!</p>
+      `;
+      if (typeof sendNotificationEmail === 'function' && typeof emailWrap === 'function') {
+        sendNotificationEmail(author.email, "Welcome to PAA - Your Profile is Approved!", emailWrap("Profile Approved", emailContent));
+      }
+    }
+
+    invalidateAuthorAndAdminCaches(author.email, nextStatus === 'Active');
+    res.json(author);
+  } catch (err) {
+    console.error('Author approve error:', err);
+    res.status(500).json({ error: 'Failed to approve author' });
   }
-  const wasEdited = extraData.hasPendingEdits || existingAuthor.status === 'Edited';
-  const wasReapplied = extraData.isReapplied;
+});
 
-  // Check if there are pending books (new book added by active author)
-  const pendingBooksCount = await prisma.book.count({ where: { authorId: id, status: 'Pending' } });
-  const isNewBookApproval = pendingBooksCount > 0 && (existingAuthor.status === 'Active' || existingAuthor.status === 'Added New Book') && !wasEdited && !wasReapplied;
+// Author: Submit registration payment after profile approval
+router.post('/api/author/registration/pay', verifyToken, upload.single('paymentScreenshot'), async (req, res) => {
+  try {
+    const author = await prisma.author.findUnique({ where: { email: req.user.email }, include: { books: { where: { isArchived: false } } } });
+    if (!author) return res.status(404).json({ error: 'Author profile not found' });
 
-  extraData.hasPendingEdits = false;
-  extraData.originalProfileData = {};
-  extraData.isReapplied = false;
+    const transactionId = req.body.transactionId ? String(req.body.transactionId).trim() : '';
+    if (!transactionId) return res.status(400).json({ error: 'Transaction ID / UTR is required.' });
+    if (!req.file) return res.status(400).json({ error: 'Payment screenshot is required.' });
 
-  const author = await prisma.author.update({
-    where: { id },
-    data: { status: 'Active', rejectionReason: null, extraData: extraData }
-  });
-  // Approve their pending books too
-  await prisma.book.updateMany({
-    where: { authorId: id, status: 'Pending' },
-    data: { status: 'Approved' }
-  });
-
-  // Send appropriate email based on scenario
-  if (isNewBookApproval) {
-    // Active author got a new book approved
-    const emailContent = `
-      <p>Dear ${author.name},</p>
-      <p>Great news! Your newly submitted book has been officially <strong>approved</strong> by the Pune Authors' Association editorial team.</p>
-      <p>Your book is now live in the catalogue. You can log in to your dashboard to manage your inventory.</p>
-    `;
-    if (typeof sendNotificationEmail === 'function' && typeof emailWrap === 'function') {
-      sendNotificationEmail(author.email, "New Book Approved - PAA", emailWrap("Book Approved", emailContent));
+    const paymentScreenshot = `/uploads/${req.file.filename}`;
+    const titleCount = Math.max(1, author.books?.length || 1);
+    const totalFee = 3000 * titleCount;
+    let extraData = author.extraData || {};
+    if (typeof extraData === 'string') {
+      try { extraData = JSON.parse(extraData); } catch (e) { extraData = {}; }
     }
-  } else if (wasEdited || wasReapplied) {
-    const emailContent = `
-      <p>Dear ${author.name},</p>
-      <p>Your recent profile updates have been officially approved by the Pune Authors' Association editorial team.</p>
-      <p>Your changes are now live. You can log in to your dashboard to manage your inventory and profile.</p>
-    `;
+    extraData.registrationPaymentStatus = 'Pending Verification';
+    extraData.paymentRejectionReason = null;
+    extraData.paymentSubmittedAt = new Date().toISOString();
+    extraData.expectedJoiningFee = totalFee;
+    extraData.joiningTitleCount = titleCount;
+
+    const updated = await prisma.author.update({
+      where: { id: author.id },
+      data: {
+        transactionId,
+        paymentScreenshot,
+        status: 'Payment Verification',
+        extraData
+      }
+    });
+
     if (typeof sendNotificationEmail === 'function' && typeof emailWrap === 'function') {
-      sendNotificationEmail(author.email, "Profile Edits Approved!", emailWrap("Edits Approved", emailContent));
+      sendNotificationEmail(
+        author.email,
+        'Joining Fee Payment Submitted - Under Verification',
+        emailWrap(
+          'Payment Received — Under Verification',
+          `<p>Dear <strong>${author.name}</strong>,</p>
+           <p>Thank you! We have received your joining fee payment details of <strong>₹${totalFee.toLocaleString('en-IN')}</strong> (Transaction ID: <code>${transactionId}</code>).</p>
+           <p>Your payment is currently under verification by our team. Once verified, you will receive a confirmation email and your profile & books will be activated.</p>`
+        )
+      ).catch(e => console.error('Failed to send author payment receipt email:', e));
     }
-  } else {
-    const emailContent = `
-      <p>Dear ${author.name},</p>
-      <p>Congratulations! Your author profile has been officially approved by the Pune Authors' Association editorial team.</p>
-      <p>Your books are now live in the catalogue. You can log in to your dashboard to manage your inventory, track orders, and participate in upcoming events.</p>
-      <p>Welcome to the community!</p>
-    `;
-    if (typeof sendNotificationEmail === 'function' && typeof emailWrap === 'function') {
-      sendNotificationEmail(author.email, "Welcome to PAA - Your Profile is Approved!", emailWrap("Profile Approved", emailContent));
-    }
+
+    notifyAdminsEmail(
+      `Author Membership Payment Submitted: ${author.name}`,
+      'Author Payment Verification Needed',
+      `<p>Author <strong>${author.name}</strong> (${author.email}) has submitted their ₹${totalFee.toLocaleString('en-IN')} joining fee payment (₹3,000 × ${titleCount} title${titleCount > 1 ? 's' : ''}).</p>
+       <p><strong>Transaction ID:</strong> ${transactionId}</p>
+       <p>Please log in to the Admin Dashboard to verify the payment screenshot and activate their account.</p>`
+    );
+
+    invalidateAuthorAndAdminCaches(author.email, false);
+    res.json({ success: true, author: updated });
+  } catch (err) {
+    console.error('Author registration payment error:', err);
+    res.status(500).json({ error: 'Failed to submit registration payment' });
   }
+});
 
-  deleteCatalogueCache();
-  res.json(author);
+// Admin: Verify author registration payment & activate account
+router.post('/api/admin/authors/:id/verify-payment', verifyToken, isAdmin, async (req, res) => {
+  try {
+    const id = parseInt(req.params.id);
+    const author = await prisma.author.findUnique({ where: { id } });
+    if (!author) return res.status(404).json({ error: 'Author not found' });
+
+    let extraData = author.extraData || {};
+    if (typeof extraData === 'string') {
+      try { extraData = JSON.parse(extraData); } catch (e) { extraData = {}; }
+    }
+    extraData.registrationPaymentStatus = 'Paid';
+    extraData.paymentRejectionReason = null;
+
+    const updated = await prisma.author.update({
+      where: { id },
+      data: { status: 'Active', rejectionReason: null, extraData }
+    });
+
+    await prisma.book.updateMany({
+      where: { authorId: id, status: 'Pending' },
+      data: { status: 'Approved' }
+    });
+
+    if (typeof sendNotificationEmail === 'function' && typeof emailWrap === 'function') {
+      const emailContent = `
+        <p>Dear <strong>${author.name}</strong>,</p>
+        <p>Great news! Your joining fee payment (Transaction ID: <code>${author.transactionId || '-'}</code>) has been verified and your Pune Authors' Association membership is now <strong>active</strong>.</p>
+        <p>Your books are live in the catalogue, and you can log in to your dashboard to manage inventory, track orders, and register for upcoming events.</p>
+        <p>Welcome to the community!</p>
+      `;
+      sendNotificationEmail(author.email, "Welcome to PAA - Membership Activated!", emailWrap("Membership Activated", emailContent))
+        .catch(e => console.error('Failed to send welcome email:', e));
+    }
+
+    notifyAdminsEmail(
+      `Author Payment Verified & Activated: ${author.name}`,
+      'Author Payment Verified',
+      `<p>Joining fee payment for <strong>${author.name}</strong> (${author.email}) has been verified (Transaction ID: <code>${author.transactionId || '-'}</code>).</p>
+       <p>Their author profile and books are now <strong>Active</strong> in the public catalogue.</p>`
+    );
+
+    invalidateAuthorAndAdminCaches(author.email, true);
+    res.json({ success: true, author: updated });
+  } catch (err) {
+    console.error('Verify author payment error:', err);
+    res.status(500).json({ error: 'Failed to verify author payment' });
+  }
+});
+
+// Admin: Reject author registration payment so author can re-upload
+router.post('/api/admin/authors/:id/reject-payment', verifyToken, isAdmin, async (req, res) => {
+  try {
+    const id = parseInt(req.params.id);
+    const author = await prisma.author.findUnique({ where: { id }, include: { books: { where: { isArchived: false } } } });
+    if (!author) return res.status(404).json({ error: 'Author not found' });
+
+    const reason = (req.body?.reason && String(req.body.reason).trim()) || 'We could not verify your payment screenshot or Transaction ID.';
+    const titleCount = Math.max(1, author.books?.length || 1);
+    const totalFeeFormatted = (3000 * titleCount).toLocaleString('en-IN');
+    let extraData = author.extraData || {};
+    if (typeof extraData === 'string') {
+      try { extraData = JSON.parse(extraData); } catch (e) { extraData = {}; }
+    }
+    extraData.registrationPaymentStatus = 'Rejected';
+    extraData.paymentRejectionReason = reason;
+
+    const updated = await prisma.author.update({
+      where: { id },
+      data: {
+        status: 'Payment Pending',
+        paymentScreenshot: null,
+        transactionId: null,
+        extraData
+      }
+    });
+
+    if (typeof sendNotificationEmail === 'function' && typeof emailWrap === 'function') {
+      const { qrUrl, emailOptions } = getPaymentQrAttachment();
+      const emailContent = `
+        <p>Dear <strong>${author.name}</strong>,</p>
+        <p>Unfortunately, we could not verify your joining fee payment.</p>
+        <p style="padding: 10px; background-color: #fef2f2; border-left: 4px solid #ef4444; color: #b91c1c;">
+          <strong>Reason:</strong> ${reason}
+        </p>
+        <p>Please log in to your Author Dashboard to pay <strong>₹${totalFeeFormatted}</strong> (₹3,000 per title × ${titleCount} title${titleCount > 1 ? 's' : ''}) and upload a clear payment screenshot and valid Transaction ID / UTR.</p>
+        <div style="text-align: center; margin: 16px 0;">
+          <img src="${qrUrl}" alt="UPI QR Code" style="width: 140px; height: 140px; border: 1px solid #e2e8f0; border-radius: 6px; padding: 4px;" />
+        </div>
+      `;
+      sendNotificationEmail(author.email, "Action Required: Registration Payment Verification Failed", emailWrap("Payment Verification Failed", emailContent), emailOptions)
+        .catch(e => console.error('Failed to send payment reject email:', e));
+    }
+
+    notifyAdminsEmail(
+      `Author Payment Rejected: ${author.name}`,
+      'Author Payment Rejected',
+      `<p>Joining fee payment for <strong>${author.name}</strong> (${author.email}) has been rejected.</p>
+       <p><strong>Reason:</strong> ${reason}</p>
+       <p>The author has been asked via email to re-upload a valid payment screenshot and Transaction ID.</p>`
+    );
+
+    invalidateAuthorAndAdminCaches(author.email, false);
+    res.json({ success: true, author: updated });
+  } catch (err) {
+    console.error('Reject author payment error:', err);
+    res.status(500).json({ error: 'Failed to reject author payment' });
+  }
 });
 
 // 5b. Operations Dashboard - Reject Author (with reason)
@@ -1806,6 +2087,14 @@ router.post('/api/admin/authors/:id/reject', verifyToken, isAdmin, async (req, r
       sendNotificationEmail(author.email, "Action Required: Your PAA Profile Status", emailWrap("Profile Review Update", emailContent));
     }
 
+    notifyAdminsEmail(
+      `Author Profile Rejected: ${author.name}`,
+      'Author Profile Rejected',
+      `<p>Author application for <strong>${author.name}</strong> (${author.email}) has been rejected.</p>
+       <p><strong>Reason:</strong> ${reason || 'No specific reason provided.'}</p>`
+    );
+
+    invalidateAuthorAndAdminCaches(author.email, false);
     res.json(author);
   } catch (err) {
     console.error(err);
@@ -5423,16 +5712,7 @@ async function sendEventApprovalOrReminderEmail(eventId, authorId, isReminder = 
       : `Action Required: Event Registration Approved - ${event.name}`;
 
     const upiId = "info@puneauthorsassociation.com";
-    const localQrCandidates = [
-      path.join(__dirname, '../utils/qr_code.jpeg'),
-      path.join(__dirname, '../uploads/qr_code.jpeg'),
-      path.join(__dirname, '../../public/qr_code.jpeg')
-    ];
-    const qrFilePath = localQrCandidates.find(p => fs.existsSync(p));
-    const qrUrl = qrFilePath ? 'cid:paa_qr_code' : 'https://puneauthorsassociation.com/qr_code.jpeg';
-    const emailOptions = qrFilePath
-      ? { attachments: [{ filename: 'qr_code.jpeg', path: qrFilePath, cid: 'paa_qr_code' }] }
-      : {};
+    const { qrUrl, emailOptions } = getPaymentQrAttachment();
 
     const emailBody = `
       <div style="font-size: 15px; color: #222; line-height: 1.6;">

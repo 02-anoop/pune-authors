@@ -2051,11 +2051,11 @@ export function OperationsDashboardPage() {
     }
   };
 
-  const autoRegenerateCompleteCatalogue = async () => {
+  const autoRegenerateCompleteCatalogue = async (notifyUser = false) => {
     try {
       console.log("Auto-regenerating complete catalogue in the background...");
-      // Get all active authors directly using public endpoint
-      const res = await axios.get(`${API}/api/public/authors`);
+      // Get all active authors directly using public endpoint with cache-buster
+      const res = await axios.get(`${API}/api/public/authors?t=${Date.now()}`);
       const fullAuthorsData = res.data;
 
       const formattedBooks: any[] = [];
@@ -2152,6 +2152,9 @@ export function OperationsDashboardPage() {
         true,
       );
       console.log("Background catalogue regeneration complete.");
+      if (notifyUser) {
+        toast.success("Catalogue PDF updated with latest approved books!");
+      }
     } catch (err) {
       console.error("Auto regeneration failed", err);
     }
@@ -2160,15 +2163,57 @@ export function OperationsDashboardPage() {
   const handleApproveAuthor = async (id: number) => {
     try {
       setLoadingAction("approveAuthor_" + id);
-      await axios.post(`${API}/api/admin/authors/${id}/approve`);
-      toast.success("Author Approved!");
+      const res = await axios.post(`${API}/api/admin/authors/${id}/approve`, {}, {
+        headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
+      });
+      if (res.data?.status === "Payment Pending") {
+        toast.success("Profile Approved! Payment QR sent to author.");
+      } else {
+        toast.success("Author Approved!");
+      }
       fetchAuthors();
       fetchBooks();
 
-      // Auto regenerate catalogue when new author is approved
-      autoRegenerateCompleteCatalogue();
+      // Auto regenerate catalogue promptly when new author is approved & active
+      if (res.data?.status === "Active") {
+        autoRegenerateCompleteCatalogue(true);
+      }
     } catch (err) {
       toast.error("Failed to approve author");
+    } finally {
+      setLoadingAction(null);
+    }
+  };
+
+  const handleVerifyAuthorPayment = async (id: number) => {
+    try {
+      setLoadingAction("verifyAuthorPay_" + id);
+      await axios.post(`${API}/api/admin/authors/${id}/verify-payment`, {}, {
+        headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
+      });
+      toast.success("Payment verified & Author activated!");
+      fetchAuthors();
+      fetchBooks();
+      autoRegenerateCompleteCatalogue(true);
+    } catch (err) {
+      toast.error("Failed to verify payment");
+    } finally {
+      setLoadingAction(null);
+    }
+  };
+
+  const handleRejectAuthorPayment = async (id: number) => {
+    const reason = window.prompt("Reason for rejecting payment screenshot / Transaction ID (author will be asked to re-upload):", "Payment screenshot or Transaction ID could not be verified.");
+    if (reason === null) return;
+    try {
+      setLoadingAction("rejectAuthorPay_" + id);
+      await axios.post(`${API}/api/admin/authors/${id}/reject-payment`, { reason }, {
+        headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
+      });
+      toast.success("Payment rejected. Author notified to re-upload.");
+      fetchAuthors();
+    } catch (err) {
+      toast.error("Failed to reject payment");
     } finally {
       setLoadingAction(null);
     }
@@ -2495,7 +2540,7 @@ export function OperationsDashboardPage() {
       await axios.post(`${API}/api/admin/books/${id}/approve`);
       toast.success("Book Approved!");
       fetchBooks();
-      autoRegenerateCompleteCatalogue();
+      autoRegenerateCompleteCatalogue(true);
     } catch (err) {
       toast.error("Failed to approve book");
     } finally {
@@ -10070,6 +10115,9 @@ const totalAuthorsBase = eventRegistrations.length;
                   fetchBooks={fetchBooks}
                   loadingAction={loadingAction}
                   handleApproveAuthor={handleApproveAuthor}
+                  handleVerifyAuthorPayment={handleVerifyAuthorPayment}
+                  handleRejectAuthorPayment={handleRejectAuthorPayment}
+                  autoRegenerateCompleteCatalogue={autoRegenerateCompleteCatalogue}
                   openRejectAuthorModal={openRejectAuthorModal}
                   handleViewEditAuthor={handleViewEditAuthor}
                   handleDeleteAuthor={handleDeleteAuthor}

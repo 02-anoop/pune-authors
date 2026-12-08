@@ -21,7 +21,7 @@ const formSteps = [
   { title: "Author Profile", icon: <User size={18} />, desc: "Personal information and bio" },
   { title: "Book Details", icon: <BookOpen size={18} />, desc: "Title, synopsis, and cover" },
   { title: "Questionnaire", icon: <FileText size={18} />, desc: "Declarations & Guidelines" },
-  { title: "Submit & Payment", icon: <CreditCard size={18} />, desc: "Application fee" },
+  { title: "Review & Submit", icon: <CheckCircle size={18} />, desc: "Confirm application" },
 ];
 
 const toBase64 = (file: File | Blob): Promise<string> => new Promise((resolve, reject) => {
@@ -2138,7 +2138,7 @@ export function AuthorRegistrationPage({ initialData, isReapply = false, onReapp
               {/* Conditionally show whyJoining if traditionally published */}
               {(books.some((b: any) => b.publisher && b.publisher.trim() !== '' && b.publisher.toLowerCase().trim() !== 'self published') || (showAddBookForm && form.publisher && form.publisher.trim() !== '' && form.publisher.toLowerCase().trim() !== 'self published')) && (
                 <div className="animate-in fade-in slide-in-from-top-2 duration-300 mt-8 p-6 bg-blue-50/50 border border-blue-100 rounded-2xl">
-                  <label className="dash-label text-blue-900">Since you have a traditionally published book, why are you joining this group and what priority will you give to this group? *</label>
+                  <label className="dash-label text-blue-900">Why are you joining the group? *</label>
                   <textarea value={form.whyJoining} onChange={(e) => update("whyJoining", e.target.value)} rows={3} className={`dash-input w-full resize-y ${errors.whyJoining ? '!border-red-500' : ''} ${getDiffClass("whyJoining")} bg-white`} placeholder="Please explain your reasons..." />
                   {errors.whyJoining && <div className="text-red-500 text-xs mt-1 font-medium">{errors.whyJoining}</div>}
                   {getDiffUi("whyJoining")}
@@ -2188,67 +2188,118 @@ export function AuthorRegistrationPage({ initialData, isReapply = false, onReapp
               </div>
             )}
 
-            {/* Form Step 3: Payment & Submit */}
+            {/* Form Step 3: Review & Submit (Payment happens after Profile Approval) */}
             {formStepIndex === 3 && (
               <div className="animate-in fade-in slide-in-from-bottom-4 duration-500">
-                <h2 className="font-serif text-2xl font-medium text-paa-navy mb-2">Application Fee Payment</h2>
-                <p className="text-sm text-paa-gray-text mb-8">A one-time joining fee of ₹3000 (₹2000 registration + ₹1000 website charges) secures your PAA membership and editorial review.</p>
+                <h2 className="font-serif text-2xl font-medium text-paa-navy mb-2">
+                  {isAdminEdit ? "Payment & Approval Status" : "Review & Submit Application"}
+                </h2>
+                <p className="text-sm text-paa-gray-text mb-6">
+                  {isAdminEdit
+                    ? "Review payment details or approve the author's profile first so they can complete payment."
+                    : "Please review your details before submitting. Just like events and book fairs, your profile is reviewed first before any payment is requested."}
+                </p>
 
-                <div className="flex flex-col items-center mb-10">
-                  <div className="p-2 bg-white rounded-2xl border border-paa-navy/10 shadow-sm mb-4">
-                    <img src={qrCode} alt="Payment QR" className="w-48 h-48 object-cover rounded-xl" />
-                  </div>
-                  <p className="text-sm font-bold uppercase tracking-widest text-paa-navy bg-paa-gold/20 px-4 py-1.5 rounded-full">Scan QR to Pay ₹3000</p>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                  <div>
-                    <label className="dash-label">Transaction ID *</label>
-                    <input type="text" required placeholder="e.g. T23456789012" value={form.transactionId} onChange={(e) => update("transactionId", e.target.value)} className={`dash-input w-full ${errors.transactionId ? '!border-red-500' : ''}`} />
-                    {errors.transactionId && <div className="text-red-500 text-xs mt-1 font-medium">{errors.transactionId}</div>}
-
-                    <div className="mt-8 bg-[#ebd8c0]/50 border border-emerald-100 rounded-2xl p-5 text-sm text-emerald-800 leading-relaxed shadow-sm">
-                      <strong className="font-bold text-emerald-900 block mb-1">Application Fee: ₹3000</strong>
-                      <span className="opacity-90 text-xs">Your application will be reviewed within 5-7 business days. You will be notified via email once approved.</span>
-                    </div>
-                  </div>
-                  <div>
-                    <label className="dash-label">Payment Screenshot *</label>
-                    <div
-                      className="border border-dashed border-paa-navy/20 rounded-3xl-2xl p-6 text-center bg-gray-50 hover:bg-gray-100 transition-colors cursor-pointer flex flex-col items-center justify-center min-h-[160px]"
-                      onClick={() => document.getElementById("payment-screenshot-upload")?.click()}
-                    >
-                      {paymentScreenshotUrl ? (
-                        <div className="flex flex-col items-center gap-3">
-                          <img src={paymentScreenshotUrl} alt="screenshot preview" className="h-16 object-contain rounded shadow-sm border border-paa-navy/10 bg-white" />
-                          <span className="text-xs font-bold uppercase tracking-widest text-emerald-600">Screenshot Uploaded</span>
+                {!isAdminEdit && !isAuthorEdit && (() => {
+                  const titleCount = Math.max(1, books.length + (form.title ? 1 : 0));
+                  const totalJoiningFee = 3000 * titleCount;
+                  return (
+                    <div className="space-y-5">
+                      <div className="bg-blue-50/70 border border-blue-200 rounded-2xl p-5 sm:p-6 space-y-3">
+                        <div className="flex items-center gap-2 text-blue-900 font-bold text-sm">
+                          <CheckCircle className="w-4 h-4 text-blue-600 shrink-0" />
+                          <span>2-Step Approval & Membership Process</span>
                         </div>
-                      ) : (
-                        <>
-                          <Upload className="w-6 h-6 text-paa-navy/40 mb-3" />
-                          <div className="text-sm font-medium text-paa-navy mb-1">Upload payment screenshot</div>
-                        </>
-                      )}
+                        <ol className="text-xs sm:text-sm text-blue-900/85 space-y-2 pl-5 list-decimal leading-relaxed">
+                          <li>
+                            <strong>Profile Review (Now):</strong> Submit your profile and book details for editorial verification (no payment needed today).
+                          </li>
+                          <li>
+                            <strong>Fee Payment & Activation (After Approval):</strong> Once approved, you will receive an email and dashboard prompt with the QR code to pay the one-time joining fee of <strong>₹{totalJoiningFee.toLocaleString('en-IN')}</strong> (₹3,000 per title × {titleCount} title{titleCount > 1 ? 's' : ''}).
+                          </li>
+                        </ol>
+                      </div>
+
+                      <div className="bg-gray-50 border border-paa-navy/10 rounded-2xl p-5 space-y-3">
+                        <div className="text-[11px] font-bold uppercase tracking-widest text-paa-navy/60">Application Summary</div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                          <div>
+                            <span className="text-xs text-gray-500 block">Author Name</span>
+                            <span className="font-semibold text-paa-navy">{form.name || "—"}</span>
+                          </div>
+                          <div>
+                            <span className="text-xs text-gray-500 block">Email</span>
+                            <span className="font-semibold text-paa-navy break-all">{form.email || "—"}</span>
+                          </div>
+                          <div>
+                            <span className="text-xs text-gray-500 block">Books Included</span>
+                            <span className="font-semibold text-paa-navy">{books.length + (form.title ? 1 : 0)} title(s) (₹{totalJoiningFee.toLocaleString('en-IN')} fee)</span>
+                          </div>
+                          <div>
+                            <span className="text-xs text-gray-500 block">Declarations & Signature</span>
+                            <span className="font-semibold text-emerald-700">✓ Completed</span>
+                          </div>
+                        </div>
+                      </div>
                     </div>
-                    <input
-                      id="payment-screenshot-upload"
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={async (e) => {
-                        const file = e.target.files?.[0];
-                        if (file) {
-                          setPaymentScreenshotUrl(URL.createObjectURL(file));
-                          setPaymentBlob(file);
-                          const url = await uploadFileToServer(file);
-                          if (url) setExtraDataState(prev => ({ ...prev, draftPaymentUrl: url }));
-                        }
-                      }}
-                    />
-                      {getImageDiffUi("paymentScreenshot", paymentScreenshotUrl)}
-                    </div>
+                  );
+                })()}
+
+                {(isAdminEdit || isAuthorEdit) && (
+                  <div className="space-y-6">
+                    {!paymentScreenshotUrl && !form.transactionId ? (
+                      <div className="p-5 bg-amber-50 border border-amber-200 rounded-2xl text-sm text-amber-900">
+                        <strong className="block mb-1">No Payment Submitted Yet</strong>
+                        {isAdminEdit
+                          ? `Approving this application will approve the author's profile and automatically email them the payment QR code for ₹${(3000 * Math.max(1, books.length + (form.title ? 1 : 0))).toLocaleString('en-IN')} (₹3,000 per title).`
+                          : "Your joining fee status is handled separately from profile updates."}
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 bg-gray-50 p-5 rounded-2xl border border-paa-navy/10">
+                        <div>
+                          <label className="dash-label">Transaction ID</label>
+                          <input type="text" placeholder="e.g. T23456789012" value={form.transactionId} onChange={(e) => update("transactionId", e.target.value)} className="dash-input w-full" />
+                        </div>
+                        <div>
+                          <label className="dash-label">Payment Screenshot</label>
+                          <div
+                            className="border border-dashed border-paa-navy/20 rounded-2xl p-4 text-center bg-white hover:bg-gray-50 transition-colors cursor-pointer flex flex-col items-center justify-center min-h-[120px]"
+                            onClick={() => document.getElementById("payment-screenshot-upload")?.click()}
+                          >
+                            {paymentScreenshotUrl ? (
+                              <div className="flex flex-col items-center gap-2">
+                                <img src={paymentScreenshotUrl} alt="screenshot preview" className="h-20 object-contain rounded shadow-sm border border-paa-navy/10 bg-white" />
+                                <span className="text-xs font-bold uppercase tracking-widest text-emerald-600">Screenshot Uploaded</span>
+                              </div>
+                            ) : (
+                              <>
+                                <Upload className="w-5 h-5 text-paa-navy/40 mb-2" />
+                                <div className="text-xs font-medium text-paa-navy">Upload payment screenshot</div>
+                              </>
+                            )}
+                          </div>
+                          <input
+                            id="payment-screenshot-upload"
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0];
+                              if (file) {
+                                setPaymentScreenshotUrl(URL.createObjectURL(file));
+                                setPaymentBlob(file);
+                                const url = await uploadFileToServer(file);
+                                if (url) setExtraDataState(prev => ({ ...prev, draftPaymentUrl: url }));
+                              }
+                            }}
+                          />
+                          {getImageDiffUi("paymentScreenshot", paymentScreenshotUrl)}
+                        </div>
+                      </div>
+                    )}
                   </div>
-                </div>
+                )}
+              </div>
             )}
 
             {/* Navigation buttons */}
@@ -2469,17 +2520,8 @@ export function AuthorRegistrationPage({ initialData, isReapply = false, onReapp
                       alert("Please agree to the declarations and sign the conflict of interest statement."); return;
                     }
 
-                    // Step 3 Validations
-                    const missingPaymentFields = [];
-                    if (!form.transactionId) missingPaymentFields.push('Transaction ID');
-                    if (!paymentBlob && !paymentScreenshotUrl) missingPaymentFields.push('Payment Screenshot');
-                    if (missingPaymentFields.length > 0) {
-                      alert(`Payment: Please provide — ${missingPaymentFields.join(', ')}`);
-                      return;
-                    }
-
-
                     const activeErrors = { ...errors };
+                    delete activeErrors.transactionId;
                     if (books.length > 0 && !showAddBookForm) {
                       ['title','genre','synopsis','pages','mrp','language','isbn','publisher','publicationDate','format','printFormat','purposeOfWriting'].forEach(k => delete activeErrors[k]);
                     }
@@ -2610,7 +2652,7 @@ export function AuthorRegistrationPage({ initialData, isReapply = false, onReapp
                       let res;
                       if (isAdminEdit) {
                         res = await axios.put(`${import.meta.env.VITE_API_URL || "http://localhost:3001"}/api/admin/authors/${initialData.id}/full-update-and-approve`, formData, { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }});
-                        if (onAdminSave) onAdminSave();
+                        if (onAdminSave) onAdminSave(res.data);
                         return;
                       } else if (isAuthorEdit) {
                         res = await axios.put(`${import.meta.env.VITE_API_URL || "http://localhost:3001"}/api/author/edit-profile-full`, formData, { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }});
@@ -2691,11 +2733,9 @@ export function AuthorRegistrationPage({ initialData, isReapply = false, onReapp
             </h2>
             <p className="text-sm text-paa-gray-text leading-relaxed max-w-md mx-auto mb-8">
                Thank you, <strong className="text-paa-navy font-bold">{initialData?.name || form.name || "Author"}</strong>! 
-               Your application is under review. An email confirmation has been sent to you.
+               Your profile application is now under editorial review. An email confirmation has been sent to you.
                <br /><br />
-               <strong className="text-paa-gold">Approval Pending:</strong> Our editorial team will review your application within 5-7 working days. Once approved, you will be able to log in to your Author Dashboard.
-               <br /><br />
-               While you wait, you can continue browsing our website.
+               <strong className="text-paa-gold">Next Steps:</strong> Our editorial team will review your profile and book details within 5–7 working days. Once approved, you will receive an email with the payment QR code to pay the joining fee (₹3,000 per title) and activate your dashboard.
             </p>
 
             {/* Receipt */}
@@ -2707,8 +2747,8 @@ export function AuthorRegistrationPage({ initialData, isReapply = false, onReapp
                   { label: "Author Name", value: initialData?.name || form.name || "—" },
                   { label: "Book Title(s)", value: [...books.map(b => b.title), form.title].filter(Boolean).join(", ") || "—" },
                   { label: "Genre", value: Array.from(new Set([...books.map(b => b.genre), form.genre].filter(Boolean))).join(", ") || "—" },
-                  { label: "Fee Paid", value: "₹3000" },
-                  { label: "Status", value: "Pending Review", isStatus: true },
+                  { label: "Joining Fee", value: `₹${(3000 * Math.max(1, books.length + (form.title ? 1 : 0))).toLocaleString('en-IN')} (₹3,000/title, After Approval)` },
+                  { label: "Status", value: "Pending Profile Review", isStatus: true },
                 ].map((item) => (
                   <div key={item.label} className="flex justify-between items-center text-xs pb-2 border-b border-paa-navy/5 last:border-0 last:pb-0">
                     <span className="text-paa-gray-text font-medium">{item.label}</span>
@@ -2879,7 +2919,7 @@ export function AuthorRegistrationPage({ initialData, isReapply = false, onReapp
               <p className="mb-6">Members may also be removed if they misuse the community or join for purposes unrelated to the association's objectives.</p>
 
               <h4 className="text-paa-navy font-bold uppercase tracking-widest text-xs mb-2 mt-6">15. Joining Fee</h4>
-              <p className="mb-6">The one-time joining fee of ₹3,000 includes ₹2,000 towards the registration fee to ensure seriousness and commitment among members, plus ₹1,000 towards website charges. It is not intended as payment for unlimited services.</p>
+              <p className="mb-6">The one-time joining fee is ₹3,000 per book title (towards registration and website charges) to ensure seriousness and commitment among members. It is not intended as payment for unlimited services.</p>
 
               <h4 className="text-paa-navy font-bold uppercase tracking-widest text-xs mb-2 mt-6">16. Purpose of the Registration Fee</h4>
               <p className="mb-2">The fee helps cover:</p>

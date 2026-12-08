@@ -108,7 +108,7 @@ export const AdminOverviewTab = React.memo(({ refreshTrigger, books, authors, or
       return ordStatus || 'Pending';
     };
 
-    const pendingAuthors = authors.filter((a: any) => a.status === 'Pending').length;
+    const pendingAuthors = authors.filter((a: any) => a.status === 'Pending' || a.status === 'Payment Verification').length;
     const pendingEdits = authors.filter((a: any) => { const ed = typeof a.extraData === 'string' ? (() => { try { return JSON.parse(a.extraData) } catch (e) { return {} } })() : (a.extraData || {}); return a.status === 'Edited' || ed?.hasPendingEdits; }).length;
     const pendingEvents = authors.filter((a: any) => a.eventParticipation && a.eventParticipation.length > 0 && a.eventParticipation.some((e: any) => e.status === 'Pending Approval')).length;
 

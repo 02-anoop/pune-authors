@@ -75,6 +75,9 @@ export function AuthorDashboardPage() {
   const [fineScreenshot, setFineScreenshot] = useState<File | null>(null);
   const [isSubmittingFine, setIsSubmittingFine] = useState(false);
   const [showFineModal, setShowFineModal] = useState(false);
+  const [regTxnId, setRegTxnId] = useState('');
+  const [regPaymentFile, setRegPaymentFile] = useState<File | null>(null);
+  const [isSubmittingRegPayment, setIsSubmittingRegPayment] = useState(false);
   const prevQueryAnsCountRef = useRef(0);
   const navigate = useNavigate();
 
@@ -145,6 +148,28 @@ export function AuthorDashboardPage() {
       toast.error('Failed to submit payment');
     } finally {
       setIsSubmittingFine(false);
+    }
+  };
+
+  const handleRegPaymentSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!regTxnId.trim()) return toast.error('Please enter your Transaction ID / UTR');
+    if (!regPaymentFile) return toast.error('Please upload your payment screenshot');
+    setIsSubmittingRegPayment(true);
+    try {
+      const formData = new FormData();
+      formData.append('transactionId', regTxnId.trim());
+      formData.append('paymentScreenshot', regPaymentFile);
+      await axios.post(`${import.meta.env.VITE_API_URL || 'http://localhost:3001'}/api/author/registration/pay`, formData, {
+        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
+      });
+      toast.success('Payment submitted for verification!');
+      setRegPaymentFile(null);
+      await fetchDashboardData(true);
+    } catch (err: any) {
+      toast.error(err.response?.data?.error || 'Failed to submit payment');
+    } finally {
+      setIsSubmittingRegPayment(false);
     }
   };
 
@@ -305,7 +330,7 @@ export function AuthorDashboardPage() {
     return (
       <div className="flex flex-col min-h-screen bg-[#F8FAFC]">
         <NavBar />
-        <main className="flex-1 flex items-center justify-center p-6 py-20 animate-fade-in-up">
+        <main className="flex-1 flex items-center justify-center px-4 sm:px-6 pt-36 md:pt-44 pb-16 animate-fade-in-up">
           <div className="bg-white max-w-lg w-full p-8 md:p-12 rounded-3xl-2xl shadow-premium border border-paa-navy/5 text-center relative overflow-hidden">
             <div className="mb-6 flex justify-center">
               <div className="w-20 h-20 bg-orange-50 rounded-full flex items-center justify-center border border-orange-200">
@@ -401,7 +426,7 @@ export function AuthorDashboardPage() {
       return (
         <div className="flex flex-col min-h-screen bg-[#F8FAFC]">
           <NavBar />
-          <main className="flex-1 flex items-center justify-center p-6 py-20">
+          <main className="flex-1 flex items-center justify-center px-4 sm:px-6 pt-36 md:pt-44 pb-16">
             <div className="bg-white max-w-md w-full p-10 rounded-3xl shadow-premium border border-paa-navy/5 text-center">
               <div className="w-16 h-16 bg-white rounded-full flex items-center justify-center mx-auto mb-5 border border-emerald-100">
                 <Check className="w-8 h-8 text-emerald-500" />
@@ -417,7 +442,7 @@ export function AuthorDashboardPage() {
     return (
       <div className="flex flex-col min-h-screen bg-[#F8FAFC]">
         <NavBar />
-        <main className="flex-1 flex items-center justify-center p-6 py-20 animate-fade-in-up">
+        <main className="flex-1 flex items-center justify-center px-4 sm:px-6 pt-36 md:pt-44 pb-16 animate-fade-in-up">
           <div className="bg-white max-w-lg w-full p-8 md:p-12 rounded-3xl-2xl shadow-premium border border-paa-navy/5 text-center relative overflow-hidden">
             {/* Background flourish */}
             <div className="absolute -top-24 -right-24 w-48 h-48 bg-paa-gold/10 rounded-full blur-3xl pointer-events-none"></div>
@@ -466,6 +491,122 @@ export function AuthorDashboardPage() {
                 )}
               </div>
             </div>
+          </div>
+        </main>
+        <Footer />
+      </div>
+    );
+  }
+
+  if (status === 'Payment Pending' || status === 'Payment Verification') {
+    const ed = typeof extraData === 'string' ? (() => { try { return JSON.parse(extraData); } catch (e) { return {}; } })() : (extraData || {});
+    const isPaymentRejected = status === 'Payment Pending' && ed?.registrationPaymentStatus === 'Rejected';
+    const titleCount = Math.max(1, dashboardData?.authorProfile?.books?.length || 1);
+    const totalJoiningFee = 3000 * titleCount;
+    const formattedJoiningFee = totalJoiningFee.toLocaleString('en-IN');
+
+    return (
+      <div className="flex flex-col min-h-screen bg-[#F8FAFC]">
+        <NavBar />
+        <main className="flex-1 flex items-center justify-center px-4 sm:px-8 pt-32 md:pt-44 pb-16 animate-fade-in-up">
+          <div className="bg-white max-w-lg w-full p-6 sm:p-10 rounded-3xl shadow-premium border border-paa-navy/10 relative overflow-hidden">
+            <div className="flex items-center justify-between gap-3 mb-6">
+              <span className={`px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider ${status === 'Payment Verification' ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'}`}>
+                {status === 'Payment Verification' ? 'Payment Under Verification' : 'Profile Approved'}
+              </span>
+              <button onClick={handleLogout} className="flex items-center gap-1.5 text-gray-600 hover:text-paa-navy text-xs font-bold uppercase tracking-widest rounded-full transition-colors hover:bg-gray-100 px-3.5 py-2 border border-gray-200">
+                <LogOut size={14} /> Logout
+              </button>
+            </div>
+
+            {status === 'Payment Verification' ? (
+              <div className="text-center space-y-5">
+                <div className="w-16 h-16 bg-blue-50 rounded-full flex items-center justify-center border border-blue-200 mx-auto">
+                  <CheckCircle2 className="w-8 h-8 text-blue-600" />
+                </div>
+                <div>
+                  <h1 className="text-2xl sm:text-3xl font-serif text-paa-navy mb-2">Payment Under Verification</h1>
+                  <p className="text-sm text-gray-600 leading-relaxed">
+                    Thank you, <strong>{name}</strong>! We have received your ₹{formattedJoiningFee} joining fee details (₹3,000 × {titleCount} title{titleCount > 1 ? 's' : ''}). Once verified by our team, your account and books will be activated immediately.
+                  </p>
+                </div>
+                <div className="bg-gray-50 rounded-2xl p-4 border border-gray-200 text-left text-xs space-y-2">
+                  <div><span className="text-gray-500 font-semibold">Transaction ID:</span> <span className="font-mono font-bold text-paa-navy">{transactionId || '-'}</span></div>
+                  {paymentScreenshot && (
+                    <div>
+                      <span className="text-gray-500 font-semibold block mb-1.5">Submitted Screenshot:</span>
+                      <img src={`${import.meta.env.VITE_API_URL || 'http://localhost:3001'}${paymentScreenshot}`} alt="Payment proof" className="max-h-40 rounded-lg border border-gray-200 mx-auto object-contain bg-white" />
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={handleRegPaymentSubmit} className="space-y-5">
+                <div className="text-center">
+                  <h1 className="text-2xl sm:text-3xl font-serif text-paa-navy mb-2">Complete Membership Payment</h1>
+                  <p className="text-xs sm:text-sm text-gray-600 leading-relaxed">
+                    Congratulations, <strong>{name}</strong>! Your profile & book details are approved. Complete the one-time joining fee of <strong>₹{formattedJoiningFee}</strong> (₹3,000 per title × {titleCount} title{titleCount > 1 ? 's' : ''}) to activate your account.
+                  </p>
+                </div>
+
+                {isPaymentRejected && (
+                  <div className="p-3.5 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700">
+                    <strong className="uppercase tracking-wider block mb-0.5">Previous Payment Rejected</strong>
+                    <span>{ed?.paymentRejectionReason || 'Could not verify previous payment. Please upload a valid screenshot and Transaction ID.'}</span>
+                  </div>
+                )}
+
+                <div className="bg-amber-50/70 border border-amber-200 rounded-2xl p-4 flex flex-col items-center text-center">
+                  <img src={qrCode} alt="Payment QR" className="w-40 h-40 object-contain rounded-xl border border-amber-200 bg-white p-1.5 shadow-sm mb-2.5" />
+                  <p className="text-xs font-bold uppercase tracking-widest text-paa-navy">Scan QR to Pay ₹{formattedJoiningFee}</p>
+                  <p className="text-[11px] text-amber-800 mt-0.5">₹3,000 per title × {titleCount} title{titleCount > 1 ? 's' : ''}</p>
+                  <p className="text-[11px] text-amber-900 mt-1">UPI ID: <span className="font-mono font-semibold">info@puneauthorsassociation.com</span></p>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-paa-navy mb-1.5">Transaction ID / UTR *</label>
+                  <input
+                    type="text"
+                    required
+                    value={regTxnId}
+                    onChange={(e) => setRegTxnId(e.target.value)}
+                    placeholder="e.g. 423198765432"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 bg-white text-base sm:text-sm text-paa-navy outline-none focus:border-paa-navy"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-paa-navy mb-1.5">Upload Payment Screenshot *</label>
+                  <label className="border-2 border-dashed border-gray-300 rounded-xl p-4 flex flex-col items-center justify-center cursor-pointer bg-gray-50 hover:bg-gray-100 transition-colors text-center">
+                    {regPaymentFile ? (
+                      <div className="space-y-1">
+                        <span className="text-xs font-bold text-emerald-700 block">Selected: {regPaymentFile.name}</span>
+                        <span className="text-[11px] text-gray-500">Tap to choose a different file</span>
+                      </div>
+                    ) : (
+                      <>
+                        <Upload className="w-5 h-5 text-gray-400 mb-1.5" />
+                        <span className="text-xs font-medium text-paa-navy">Tap to upload payment screenshot</span>
+                      </>
+                    )}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => setRegPaymentFile(e.target.files?.[0] || null)}
+                    />
+                  </label>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isSubmittingRegPayment}
+                  className="w-full py-3.5 rounded-xl bg-paa-navy text-white font-bold text-xs uppercase tracking-widest hover:bg-paa-gold hover:text-paa-navy transition-all shadow-sm disabled:opacity-60"
+                >
+                  {isSubmittingRegPayment ? 'Submitting Payment...' : 'Submit Payment & Activate'}
+                </button>
+              </form>
+            )}
           </div>
         </main>
         <Footer />

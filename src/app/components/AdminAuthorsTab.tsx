@@ -8,10 +8,10 @@ import { AuthorFullProfileView } from './AuthorFullProfileView';
 export const AdminAuthorsTab = React.memo(({
   authors, API, selectedAuthorIds, setSelectedAuthorIds, isDownloadingPdf, setIsDownloadingPdf,
   authorSearchTerm: searchTerm, setAuthorSearchTerm: setSearchTerm, authorStatusFilter, setAuthorStatusFilter,
-  setAuthorsPage, fetchAuthors, fetchBooks, loadingAction, handleApproveAuthor, openRejectAuthorModal,
+  setAuthorsPage, fetchAuthors, fetchBooks, loadingAction, handleApproveAuthor, handleVerifyAuthorPayment, handleRejectAuthorPayment, openRejectAuthorModal,
   handleViewEditAuthor, handleDeleteAuthor, handleRestoreAuthor, books, authorsMeta, authorsPage,
   selectedPendingAuthor, setSelectedPendingAuthor, selectedAuthor, setSelectedAuthor,
-  handleApproveDeletion, handleRejectDeletion
+  handleApproveDeletion, handleRejectDeletion, autoRegenerateCompleteCatalogue
 }: any) => {
   const [showArchived, setShowArchived] = useState(false);
   const [archivedAuthors, setArchivedAuthors] = useState<any[]>([]);
@@ -637,6 +637,8 @@ export const AdminAuthorsTab = React.memo(({
         if (authorStatusFilter === 'All') return true;
         if (authorStatusFilter === 'Reapplied') return isReapplied && a.status === 'Pending';
         if (authorStatusFilter === 'Pending') return a.status === 'Pending' && !isReapplied;
+        if (authorStatusFilter === 'Payment Pending') return a.status === 'Payment Pending';
+        if (authorStatusFilter === 'Payment Verification') return a.status === 'Payment Verification';
         if (authorStatusFilter === 'Edited') return a.status === 'Edited';
         return a.status === authorStatusFilter;
       }).sort((a, b) => {
@@ -644,6 +646,8 @@ export const AdminAuthorsTab = React.memo(({
         const edB = typeof b.extraData === 'string' ? (() => { try { return JSON.parse(b.extraData); } catch (e) { return {}; } })() : (b.extraData || {});
         if (edA?.isReapplied && !edB?.isReapplied) return -1;
         if (!edA?.isReapplied && edB?.isReapplied) return 1;
+        if (a.status === 'Payment Verification' && b.status !== 'Payment Verification') return -1;
+        if (a.status !== 'Payment Verification' && b.status === 'Payment Verification') return 1;
         if (a.status === 'Pending' && b.status !== 'Pending') return -1;
         if (a.status !== 'Pending' && b.status === 'Pending') return 1;
         return (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' });
@@ -657,10 +661,20 @@ export const AdminAuthorsTab = React.memo(({
             initialData={selectedPendingAuthor}
             isAdminEdit={true}
             onAdminCancel={() => setSelectedPendingAuthor(null)}
-            onAdminSave={() => {
+            onAdminSave={(result?: any) => {
               setSelectedPendingAuthor(null);
               fetchAuthors();
               if (typeof fetchBooks === 'function') fetchBooks();
+              if (result?.status === 'Payment Pending') {
+                toast.success('Profile Approved! Payment QR emailed to author.');
+              } else if (result?.status === 'Active') {
+                toast.success('Author Approved & Activated!');
+                if (typeof autoRegenerateCompleteCatalogue === 'function') {
+                  autoRegenerateCompleteCatalogue(true);
+                }
+              } else {
+                toast.success('Author profile saved.');
+              }
             }}
             onAdminReject={() => {
               openRejectAuthorModal(selectedPendingAuthor);
@@ -702,13 +716,15 @@ export const AdminAuthorsTab = React.memo(({
                 'All': authors.filter(a => !a.isArchived).length,
                 'Reapplied': authors.filter(a => !a.isArchived && parseEd(a.extraData)?.isReapplied && a.status === 'Pending').length,
                 'Pending': authors.filter(a => !a.isArchived && a.status === 'Pending' && !parseEd(a.extraData)?.isReapplied).length,
+                'Payment Pending': authors.filter(a => !a.isArchived && a.status === 'Payment Pending').length,
+                'Payment Verification': authors.filter(a => !a.isArchived && a.status === 'Payment Verification').length,
                 'Edited': authors.filter(a => !a.isArchived && a.status === 'Edited').length,
                 'Added New Book': authors.filter(a => !a.isArchived && a.status === 'Added New Book').length,
                 'Active': authors.filter(a => !a.isArchived && a.status === 'Active').length,
                 'Deletion Requested': authors.filter(a => !a.isArchived && a.status === 'Deletion Requested').length,
                 'Rejected': authors.filter(a => !a.isArchived && a.status === 'Rejected').length,
               };
-              return ['All', 'Reapplied', 'Pending', 'Edited', 'Added New Book', 'Active', 'Deletion Requested', 'Rejected'].map(status => (
+              return ['All', 'Reapplied', 'Pending', 'Payment Pending', 'Payment Verification', 'Edited', 'Added New Book', 'Active', 'Deletion Requested', 'Rejected'].map(status => (
                 <button
                   key={status}
                   onClick={() => setAuthorStatusFilter(status)}
@@ -870,6 +886,29 @@ export const AdminAuthorsTab = React.memo(({
                         return <span className="dash-badge" style={{ background: '#fef3c7', color: '#92400e', border: '1px solid transparent' }}>🔄 Reapplied</span>;
                       }
 
+                      if (author.status === 'Payment Verification') {
+                        return (
+                          <div className="flex flex-col items-center gap-1">
+                            <span className="dash-badge" style={{ background: '#dbeafe', color: '#1d4ed8', border: '1px solid #bfdbfe' }}>Payment Verification</span>
+                            {author.transactionId && <span className="text-[10px] font-mono text-gray-600">UTR: {author.transactionId}</span>}
+                            {author.paymentScreenshot && (
+                              <a href={`${API}${author.paymentScreenshot}`} target="_blank" rel="noreferrer" className="text-[10px] font-bold text-indigo-600 underline hover:text-indigo-800">
+                                View Screenshot
+                              </a>
+                            )}
+                          </div>
+                        );
+                      }
+
+                      if (author.status === 'Payment Pending') {
+                        return (
+                          <div className="flex flex-col items-center gap-1">
+                            <span className="dash-badge" style={{ background: '#fef3c7', color: '#b45309', border: '1px solid #fde68a' }}>Payment Pending</span>
+                            {ed?.registrationPaymentStatus === 'Rejected' && <span className="text-[9px] text-red-600 font-bold">Payment Rejected</span>}
+                          </div>
+                        );
+                      }
+
                       if ((author.status === 'Edited' || author.status === 'Active') && pendingBooksCount > 0) {
                         return <span className="dash-badge" style={{ background: '#dbeafe', color: '#1e40af', border: '1px solid transparent' }}>+ {pendingBooksCount} Book{pendingBooksCount > 1 ? 's' : ''}</span>;
                       }
@@ -938,13 +977,54 @@ export const AdminAuthorsTab = React.memo(({
                         const isReapplied = ed?.isReapplied === true;
                         const hasPending = ed?.hasPendingEdits === true;
                         const pendingBooksCount = books.filter(b => b.authorId === author.id && b.status === 'Pending').length;
-                        const needsApproval = author.status === 'Pending' || author.status === 'Edited' || isReapplied || hasPending || pendingBooksCount > 0;
+                        const needsProfileApproval = author.status === 'Pending' || author.status === 'Edited' || isReapplied || hasPending || (author.status === 'Active' && pendingBooksCount > 0) || author.status === 'Added New Book';
 
-                        if (needsApproval && !author.isArchived) {
+                        if (author.status === 'Payment Verification' && !author.isArchived) {
                           return (
                             <>
-                              <button onClick={() => handleApproveAuthor(author.id)} className="dash-btn dash-btn-success" title="Approve">
-                                {loadingAction === 'approveAuthor_' + author.id ? '...' : 'Approve'}
+                              <button
+                                onClick={() => handleVerifyAuthorPayment && handleVerifyAuthorPayment(author.id)}
+                                disabled={loadingAction === 'verifyAuthorPay_' + author.id}
+                                className="dash-btn dash-btn-success"
+                                title="Verify Payment & Activate Author"
+                              >
+                                {loadingAction === 'verifyAuthorPay_' + author.id ? '...' : 'Verify & Activate'}
+                              </button>
+                              <button
+                                onClick={() => handleRejectAuthorPayment && handleRejectAuthorPayment(author.id)}
+                                disabled={loadingAction === 'rejectAuthorPay_' + author.id}
+                                className="dash-btn dash-btn-danger"
+                                title="Reject Payment Screenshot"
+                              >
+                                Reject Payment
+                              </button>
+                            </>
+                          );
+                        }
+
+                        if (author.status === 'Payment Pending' && !author.isArchived) {
+                          return (
+                            <>
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-amber-700 bg-amber-50 px-2 py-1 rounded border border-amber-200">
+                                Awaiting Payment
+                              </span>
+                              <button onClick={() => openRejectAuthorModal(author)} className="dash-btn dash-btn-danger" title="Reject Application">
+                                Reject
+                              </button>
+                            </>
+                          );
+                        }
+
+                        if (needsProfileApproval && !author.isArchived) {
+                          const hasPaidAlready = Boolean(author.paymentScreenshot && author.transactionId && author.transactionId !== 'NA');
+                          return (
+                            <>
+                              <button
+                                onClick={() => handleApproveAuthor(author.id)}
+                                className="dash-btn dash-btn-success"
+                                title={hasPaidAlready || author.status === 'Active' || author.status === 'Edited' ? 'Approve' : 'Approve Profile & Request Payment'}
+                              >
+                                {loadingAction === 'approveAuthor_' + author.id ? '...' : (hasPaidAlready || author.status === 'Active' || author.status === 'Edited' ? 'Approve' : 'Approve Profile')}
                               </button>
                               <button onClick={() => openRejectAuthorModal(author)} className="dash-btn dash-btn-danger" title="Reject">
                                 Reject
