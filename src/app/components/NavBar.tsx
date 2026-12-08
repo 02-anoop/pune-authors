@@ -375,7 +375,28 @@ export function NavBar() {
 
 
           {/* Mobile Toggle & Cart */}
-          <div className="mobile-toggle" style={{ alignItems: "center", gap: "1.2rem" }}>
+          <div className="mobile-toggle" style={{ alignItems: "center", gap: "0.75rem" }}>
+            <Link
+              to={token ? (userRole === "ADMIN" ? "/operations" : userRole === "AUTHOR" ? "/dashboard" : "/profile") : "/login"}
+              onClick={() => setMenuOpen(false)}
+              style={{
+                fontFamily: "'Google Sans', sans-serif",
+                fontSize: 12,
+                fontWeight: 700,
+                color: token ? "#1e3a5f" : "#ffffff",
+                background: token ? "rgba(30, 58, 95, 0.08)" : "#FF6B00",
+                padding: "0.42rem 0.85rem",
+                borderRadius: "9999px",
+                textDecoration: "none",
+                whiteSpace: "nowrap",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "0.35rem",
+                boxShadow: token ? "none" : "0 2px 8px rgba(255, 107, 0, 0.28)"
+              }}
+            >
+              {token ? <><User size={14} /> {userRole === "AUTHOR" ? "Dashboard" : userRole === "ADMIN" ? "Admin" : "Profile"}</> : "Sign In"}
+            </Link>
             {(!userRole || userRole === "CUSTOMER") && location.pathname !== "/register" && (
               <button onClick={() => setCartOpen(true)} style={{ background: "none", border: "none", cursor: "pointer", position: 'relative', display: 'flex', color: '#111' }}>
                 <ShoppingCart size={22} />
@@ -399,135 +420,13 @@ export function NavBar() {
           </div>
         </div>
 
-        {/* Mobile Menu */}
-        <div
-          className="mobile-menu"
-          style={{
-            position: "fixed",
-            top: 0,
-            left: 0,
-            width: "100vw",
-            height: "100vh",
-            background: "#ffffff",
-            display: menuOpen ? "flex" : "none",
-            flexDirection: "column",
-            padding: "100px 2rem 2rem 2rem",
-            gap: "1.5rem",
-            zIndex: -1,
-            overflowY: "auto",
-          }}
-        >
-          {(() => {
-            const currentLinks = isOrganizerRoute ? organizerLinks : isAuthorRoute ? authorLinks : customerLinks;
-            return currentLinks.map((link) => {
-              const isActive = location.pathname === link.href;
-              return (
-                <Link
-                  key={link.label}
-                  to={link.href}
-                  style={{
-                    fontFamily: "'Playfair Display', serif",
-                    fontSize: "1.2rem",
-                    color: isActive ? "#FF6B00" : "#111",
-                    textDecoration: "none",
-                    fontWeight: isActive ? 700 : 400,
-                  }}
-                >
-                  {link.label}
-                </Link>
-              );
-            });
-          })()}
-
-          {(() => {
-            const btnStyle = {
-              fontSize: '1rem',
-              fontWeight: 800,
-              textTransform: 'uppercase' as const,
-              letterSpacing: '0.05em',
-              color: '#111',
-              background: 'rgba(0,0,0,0.04)',
-              border: '1px solid rgba(0,0,0,0.08)',
-              padding: '0.8rem 1rem',
-              borderRadius: '50px',
-              textDecoration: 'none',
-              textAlign: 'center' as const,
-              transition: 'all 0.3s ease',
-              whiteSpace: 'nowrap' as const,
-              fontFamily: "'Google Sans', sans-serif"
-            };
-
-            if (isAuthorRoute) {
-              return (
-                <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-                  <Link to="/organizers" style={btnStyle} onClick={() => setMenuOpen(false)}>Request Literary Event</Link>
-                  <Link to="/" style={btnStyle} onClick={() => setMenuOpen(false)}>For Readers</Link>
-                </div>
-              );
-            } else if (isOrganizerRoute) {
-              return (
-                <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-                  <Link to="/authors" style={btnStyle} onClick={() => setMenuOpen(false)}>Authors / Join the Group</Link>
-                  <Link to="/" style={btnStyle} onClick={() => setMenuOpen(false)}>For Readers</Link>
-                </div>
-              );
-            } else {
-              return (
-                <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-                  <Link to="/authors" style={btnStyle} onClick={() => setMenuOpen(false)}>Authors / Join the Group</Link>
-                  <Link to="/organizers" style={btnStyle} onClick={() => setMenuOpen(false)}>Request Literary Event</Link>
-                </div>
-              );
-            }
-          })()}
-
-          <div style={{ height: "1px", background: "#eaeaea", width: "100%", margin: "0.5rem 0" }}></div>
-
-          {token ? (
-            <Link
-              to={userRole === "ADMIN" ? "/operations" : userRole === "AUTHOR" ? "/dashboard" : "/profile"}
-              style={{
-                fontFamily: "'Playfair Display', serif",
-                fontSize: "1.2rem",
-                color: "#111",
-                textDecoration: "none",
-                display: "flex",
-                alignItems: "center",
-                gap: "0.8rem",
-              }}
-              onClick={() => setMenuOpen(false)}
-            >
-              <User size={18} /> My Profile
-            </Link>
-          ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-              <Link
-                to="/login"
-                style={{
-                  fontFamily: "'Google Sans', sans-serif",
-                  fontSize: 13,
-                  fontWeight: 500,
-                  color: "#333",
-                  textDecoration: "none",
-                  textAlign: "center",
-                  padding: "0.8rem",
-                  border: "1px solid #eaeaea",
-                }}
-                onClick={() => setMenuOpen(false)}
-              >
-                Sign In
-              </Link>
-            </div>
-          )}
-        </div>
-
         <style>{`
         .nav-link { position: relative; }
         
-        @media (min-width: 993px) {
+        @media (min-width: 1025px) {
           .mobile-menu { display: none !important; }
         }
-        @media (max-width: 992px) {
+        @media (max-width: 1024px) {
           .desktop-nav { display: none !important; }
           .mobile-toggle { display: flex !important; }
         }
@@ -678,6 +577,134 @@ export function NavBar() {
         })()}
       </div>
       </div>
+
+      {/* Mobile Menu (rendered outside transformed/blurred header so fixed viewport positioning works cleanly) */}
+      <div
+        className="mobile-menu"
+        style={{
+          position: "fixed",
+          inset: 0,
+          width: "100vw",
+          height: "100dvh",
+          background: "#ffffff",
+          display: menuOpen ? "flex" : "none",
+          flexDirection: "column",
+          padding: "105px 1.5rem 2.5rem 1.5rem",
+          gap: "1.25rem",
+          zIndex: 999,
+          overflowY: "auto",
+        }}
+      >
+        {token ? (
+          <Link
+            to={userRole === "ADMIN" ? "/operations" : userRole === "AUTHOR" ? "/dashboard" : "/profile"}
+            style={{
+              fontFamily: "'Google Sans', sans-serif",
+              fontSize: 14,
+              fontWeight: 700,
+              color: "#fff",
+              background: "#1e3a5f",
+              textDecoration: "none",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: "0.6rem",
+              padding: "0.85rem 1rem",
+              borderRadius: "9999px",
+            }}
+            onClick={() => setMenuOpen(false)}
+          >
+            <User size={18} /> {userRole === "AUTHOR" ? "My Author Dashboard" : userRole === "ADMIN" ? "Admin Operations" : "My Profile"}
+          </Link>
+        ) : (
+          <Link
+            to="/login"
+            style={{
+              fontFamily: "'Google Sans', sans-serif",
+              fontSize: 14,
+              fontWeight: 700,
+              color: "#fff",
+              background: "#FF6B00",
+              textDecoration: "none",
+              textAlign: "center",
+              padding: "0.85rem 1rem",
+              borderRadius: "9999px",
+              boxShadow: "0 4px 12px rgba(255, 107, 0, 0.25)",
+            }}
+            onClick={() => setMenuOpen(false)}
+          >
+            Sign In / Member Login
+          </Link>
+        )}
+
+        <div style={{ height: "1px", background: "#eaeaea", width: "100%" }}></div>
+
+        {(() => {
+          const currentLinks = isOrganizerRoute ? organizerLinks : isAuthorRoute ? authorLinks : customerLinks;
+          return currentLinks.map((link) => {
+            const isActive = location.pathname === link.href;
+            return (
+              <Link
+                key={link.label}
+                to={link.href}
+                onClick={() => setMenuOpen(false)}
+                style={{
+                  fontFamily: "'Playfair Display', serif",
+                  fontSize: "1.2rem",
+                  color: isActive ? "#FF6B00" : "#111",
+                  textDecoration: "none",
+                  fontWeight: isActive ? 700 : 400,
+                }}
+              >
+                {link.label}
+              </Link>
+            );
+          });
+        })()}
+
+        {(() => {
+          const btnStyle = {
+            fontSize: '0.9rem',
+            fontWeight: 800,
+            textTransform: 'uppercase' as const,
+            letterSpacing: '0.05em',
+            color: '#111',
+            background: 'rgba(0,0,0,0.04)',
+            border: '1px solid rgba(0,0,0,0.08)',
+            padding: '0.8rem 1rem',
+            borderRadius: '50px',
+            textDecoration: 'none',
+            textAlign: 'center' as const,
+            transition: 'all 0.3s ease',
+            whiteSpace: 'nowrap' as const,
+            fontFamily: "'Google Sans', sans-serif"
+          };
+
+          if (isAuthorRoute) {
+            return (
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", marginTop: "0.25rem" }}>
+                <Link to="/organizers" style={btnStyle} onClick={() => setMenuOpen(false)}>Request Literary Event</Link>
+                <Link to="/" style={btnStyle} onClick={() => setMenuOpen(false)}>For Readers</Link>
+              </div>
+            );
+          } else if (isOrganizerRoute) {
+            return (
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", marginTop: "0.25rem" }}>
+                <Link to="/authors" style={btnStyle} onClick={() => setMenuOpen(false)}>Authors / Join the Group</Link>
+                <Link to="/" style={btnStyle} onClick={() => setMenuOpen(false)}>For Readers</Link>
+              </div>
+            );
+          } else {
+            return (
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", marginTop: "0.25rem" }}>
+                <Link to="/authors" style={btnStyle} onClick={() => setMenuOpen(false)}>Authors / Join the Group</Link>
+                <Link to="/organizers" style={btnStyle} onClick={() => setMenuOpen(false)}>Request Literary Event</Link>
+              </div>
+            );
+          }
+        })()}
+      </div>
+
       <CartDrawer isOpen={cartOpen} onClose={() => setCartOpen(false)} />
     </>
   );

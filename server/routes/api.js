@@ -5423,7 +5423,16 @@ async function sendEventApprovalOrReminderEmail(eventId, authorId, isReminder = 
       : `Action Required: Event Registration Approved - ${event.name}`;
 
     const upiId = "info@puneauthorsassociation.com";
-    const qrUrl = `https://puneauthorsassociation.com/uploads/qr_code.jpeg`;
+    const localQrCandidates = [
+      path.join(__dirname, '../utils/qr_code.jpeg'),
+      path.join(__dirname, '../uploads/qr_code.jpeg'),
+      path.join(__dirname, '../../public/qr_code.jpeg')
+    ];
+    const qrFilePath = localQrCandidates.find(p => fs.existsSync(p));
+    const qrUrl = qrFilePath ? 'cid:paa_qr_code' : 'https://puneauthorsassociation.com/qr_code.jpeg';
+    const emailOptions = qrFilePath
+      ? { attachments: [{ filename: 'qr_code.jpeg', path: qrFilePath, cid: 'paa_qr_code' }] }
+      : {};
 
     const emailBody = `
       <div style="font-size: 15px; color: #222; line-height: 1.6;">
@@ -5468,7 +5477,8 @@ async function sendEventApprovalOrReminderEmail(eventId, authorId, isReminder = 
     await sendNotificationEmail(
       author.email,
       subjectLine,
-      emailWrap(headingText, emailBody)
+      emailWrap(headingText, emailBody),
+      emailOptions
     );
   } catch (err) {
     console.error('Error in sendEventApprovalOrReminderEmail:', err);

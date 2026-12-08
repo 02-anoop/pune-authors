@@ -4631,15 +4631,15 @@ function Modal({ isOpen, onClose, title, children }: { isOpen: boolean, onClose:
   if (!isOpen) return null;
   return (
     <FocusTrap focusTrapOptions={{ initialFocus: false, allowOutsideClick: true, onDeactivate: onClose }}>
-      <div className="fixed inset-0 bg-black/60 z-[9999] flex items-center justify-center p-4">
-        <div role="dialog" aria-modal="true" className="bg-white rounded-3xl-2xl max-w-2xl w-full shadow-premium overflow-hidden animate-fade-in-up flex flex-col max-h-[90vh]">
-          <div className="px-6 py-4 border-b border-gray-100 flex justify-between items-center bg-gray-50/50">
-            <h3 className="text-lg font-bold text-paa-navy">{title}</h3>
-            <button onClick={onClose} className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-black/5 text-gray-500 transition-colors">
+      <div className="fixed inset-0 bg-black/60 z-[9999] flex items-center justify-center p-2.5 sm:p-4">
+        <div role="dialog" aria-modal="true" className="bg-white rounded-2xl max-w-2xl w-full shadow-premium overflow-hidden animate-fade-in-up flex flex-col max-h-[92dvh]">
+          <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-gray-100 flex justify-between items-center gap-3 bg-gray-50/50 shrink-0">
+            <h3 className="text-base sm:text-lg font-bold text-paa-navy truncate">{title}</h3>
+            <button onClick={onClose} className="w-8 h-8 shrink-0 flex items-center justify-center rounded-full hover:bg-black/5 text-gray-500 transition-colors">
               <X size={16} />
             </button>
           </div>
-          <div className="p-6 overflow-y-auto">
+          <div className="p-4 sm:p-6 overflow-y-auto">
             {children}
           </div>
         </div>
@@ -4746,6 +4746,7 @@ function EventsDashboard({ registrations, dashboardData, initialView = 'events' 
   const [pastEvents, setPastEvents] = useState<any[]>([]);
   const [availableEvents, setAvailableEvents] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [submittingPaymentEventId, setSubmittingPaymentEventId] = useState<string | number | null>(null);
   const [paymentTypeFilter, setPaymentTypeFilter] = useState('All');
 
   // Tab 2 State
@@ -4781,6 +4782,7 @@ function EventsDashboard({ registrations, dashboardData, initialView = 'events' 
   };
 
   const handleSubmitEventPayment = async (eventId: number | string, file: File, isEventAuthor: boolean, transactionId?: string) => {
+    setSubmittingPaymentEventId(eventId);
     try {
       const fd = new FormData();
       fd.append('paymentScreenshot', file);
@@ -4808,7 +4810,78 @@ function EventsDashboard({ registrations, dashboardData, initialView = 'events' 
       fetchAuthorEvents();
     } catch (err: any) {
       toast.error(err.response?.data?.error || 'Failed to submit payment');
+    } finally {
+      setSubmittingPaymentEventId(null);
     }
+  };
+
+  const isEventPaymentPending = (evt: any) =>
+    evt.registration === 'Approved' &&
+    !evt.isFeeExempt &&
+    (evt.registrationFee > 0 || evt.charges > 0 || evt.amountPaid > 0) &&
+    evt.paymentStatus !== 'Paid' &&
+    evt.paymentStatus !== 'Pending Verification' &&
+    !evt.paymentProofUrl;
+
+  const renderEventPaymentBox = (evt: any, idPrefix: string, isBanner = false) => {
+    const payableAmount = evt.amountPaid > 0 ? evt.amountPaid : (evt.registrationFee || evt.charges);
+    const isRejected = evt.paymentStatus === 'Rejected';
+    const isSubmitting = submittingPaymentEventId === evt.id;
+
+    return (
+      <div className={`${isBanner ? 'p-5 rounded-2xl border-2' : 'mb-4 p-4 rounded border'} text-sm shadow-sm ${isRejected ? 'bg-red-50 border-red-200 text-red-800' : 'bg-yellow-50 border-yellow-300 text-yellow-900'}`}>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <h5 className="font-bold">
+            {isBanner ? `Payment Required: ${evt.name}` : isRejected ? 'Payment Rejected - Remake Payment' : 'Registration Approved - Pending Payment'}
+          </h5>
+          {isBanner && (
+            <span className="text-xs font-black px-2.5 py-1 rounded-full bg-white border border-yellow-300 text-paa-navy">
+              Payable: ₹{payableAmount}
+            </span>
+          )}
+        </div>
+        <p className="text-xs mb-3">
+          {isRejected
+            ? `Your previous payment was rejected. Please scan the QR code below to pay ₹${payableAmount} and upload the new screenshot & Transaction ID.`
+            : `Please pay the fee of ₹${payableAmount} via UPI / QR Code below and upload your screenshot & UTR to confirm participation.`}
+        </p>
+        <div className="flex flex-col sm:flex-row gap-4 border-t border-yellow-200 pt-3">
+          <div className="flex flex-col items-center sm:items-start shrink-0">
+            <div className="text-[10px] font-bold mb-1.5 uppercase tracking-widest text-yellow-900">Scan to Pay (UPI)</div>
+            <img src={qrCode} alt="Payment QR" className={`${isBanner ? 'w-28 h-28' : 'w-24 h-24'} object-contain bg-white p-1.5 border border-yellow-300 rounded-lg shadow-sm`} />
+            <span className="text-[10px] font-mono font-bold text-gray-700 mt-1 select-all">info@puneauthorsassociation.com</span>
+          </div>
+          <div className="flex-1 flex flex-col justify-center gap-2">
+            <label className="text-[11px] font-bold text-gray-700">Payment Screenshot *</label>
+            <input type="file" accept="image/*" id={`${idPrefix}-proof-${evt.id}`} className="text-xs bg-white p-1.5 rounded border border-yellow-300 w-full" />
+            <label className="text-[11px] font-bold text-gray-700">Transaction ID / UTR *</label>
+            <input type="text" id={`${idPrefix}-txn-${evt.id}`} placeholder="Enter Transaction ID / UTR" className="text-xs bg-white p-2 rounded border border-yellow-300 w-full placeholder-gray-400" />
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={() => {
+                const fileInput = document.getElementById(`${idPrefix}-proof-${evt.id}`) as HTMLInputElement;
+                const txnInput = document.getElementById(`${idPrefix}-txn-${evt.id}`) as HTMLInputElement;
+                const file = fileInput?.files?.[0];
+                const txn = txnInput?.value?.trim();
+                if (!file) {
+                  toast.error('Please upload payment screenshot');
+                  return;
+                }
+                if (!txn) {
+                  toast.error('Please enter the Transaction ID / UTR');
+                  return;
+                }
+                handleSubmitEventPayment(evt.id, file, evt.isActivity !== true, txn);
+              }}
+              className="mt-1 bg-paa-navy text-white text-xs font-bold py-2 px-4 rounded-lg hover:bg-paa-gold hover:text-paa-navy transition-colors disabled:opacity-60"
+            >
+              {isSubmitting ? 'Submitting...' : 'Submit Payment'}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
   };
 
   // Combine invites and past events for the events list
@@ -4912,13 +4985,99 @@ function EventsDashboard({ registrations, dashboardData, initialView = 'events' 
     return pe?.books || [];
   };
 
+  const getEventCardMeta = (evt: any) => {
+    let sold = 0;
+    let rev = 0;
+    if (evt.isInvite) {
+      const evtBooks = getEventBooks(evt.id);
+      evtBooks.forEach((b: any) => {
+        sold += (b.soldStock || 0);
+        rev += (b.soldStock || 0) * (b.overrideMrp || b.mrp || b.book?.mrp || 0);
+      });
+    } else if (evt.isPast && evt.isDataUpdated) {
+      evt.books?.forEach((b: any) => {
+        sold += (b.soldStock || 0);
+        rev += (b.soldStock || 0) * (b.overrideMrp || b.mrp || b.book?.mrp || 0);
+      });
+    }
+
+    let cleanDuration = evt.duration || (evt.durationDays ? `${evt.durationDays} Days` : "-");
+    if (cleanDuration && cleanDuration !== "-") {
+      cleanDuration = cleanDuration.replace(/0(\d)/g, '$1').replace(/\b0 Hours\b/gi, '').trim();
+      cleanDuration = cleanDuration.replace(/Days/gi, 'days').replace(/Hrs?/gi, 'hrs').replace(/Mins?/gi, 'mins');
+    }
+
+    const startDate = new Date(evt.startDate || evt.date);
+    const month = !isNaN(startDate.getTime()) ? startDate.toLocaleString('default', { month: 'short' }) : "-";
+    const year = !isNaN(startDate.getTime()) ? startDate.getFullYear() : "-";
+    const addressStr = evt.location || evt.address || "-";
+
+    const formatColor = (evt.eventType === "Meet the Authors" || evt.eventType === "Meet The Authors")
+      ? "bg-[#AFC6E9] text-black"
+      : evt.eventType === "Stall"
+        ? "bg-[#8EE88C] text-black"
+        : "bg-gray-100 text-black";
+
+    const categoryColor = evt.category === "Housing Society" ? "bg-[#F3C29E] text-black"
+      : evt.category === "School" ? "bg-[#C7D2FE] text-black"
+      : evt.category === "Corporate Office" ? "bg-[#FFE066] text-black"
+      : evt.category === "Book Fair" ? "bg-[#6FEF59] text-black"
+      : evt.category === "College" ? "bg-[#F6C6C6] text-black"
+      : evt.category === "University" ? "bg-[#FFF176] text-black"
+      : "bg-gray-100 text-black";
+
+    const evtAuthors = evt.aggAuthors != null ? evt.aggAuthors : (evt.status === 'Legacy Archive' ? "NA" : (evt._count?.eventAuthors || 0));
+    const totalBooksVal = (evt.aggSold !== null && evt.aggSold !== undefined) ? evt.aggSold : (evt.manualTotalSold !== null && evt.manualTotalSold !== undefined) ? evt.manualTotalSold : "-";
+    const totalRevVal = (evt.aggRevenue !== null && evt.aggRevenue !== undefined) ? evt.aggRevenue : (evt.manualTotalRevenue !== null && evt.manualTotalRevenue !== undefined) ? evt.manualTotalRevenue : "-";
+
+    let statusText = evt.registration;
+    let statusColors = 'bg-gray-100 text-gray-700';
+    let showRegisterBtn = false;
+
+    if (evt.registration === 'Approved' && !evt.isFeeExempt && evt.paymentStatus === 'Rejected' && !evt.paymentProofUrl && !evt.isPast) {
+      statusText = 'REMAKE PAYMENT';
+      statusColors = 'bg-red-500 text-white border-red-600 shadow-sm animate-pulse cursor-pointer';
+    } else if (evt.registration === 'Approved' && !evt.isFeeExempt && (evt.registrationFee > 0 || evt.charges > 0 || evt.amountPaid > 0) && evt.paymentStatus !== 'Paid' && evt.paymentStatus !== 'Pending Verification' && !evt.paymentProofUrl && !evt.isPast) {
+      statusText = 'MAKE PAYMENT';
+      statusColors = 'bg-yellow-400 text-yellow-900 border-yellow-500 shadow-sm animate-pulse cursor-pointer';
+    } else if (evt.registration === 'Approved' && (evt.paymentProofUrl || evt.paymentStatus === 'Pending Verification')) {
+      statusText = 'VERIFYING PAYMENT';
+      statusColors = 'bg-blue-500 text-white border-blue-600 shadow-sm';
+    } else if (evt.registration === 'Registered' || evt.registration === 'Approved') {
+      statusText = evt.isPast ? 'Participated' : 'Registered';
+      statusColors = 'bg-emerald-500/85 text-white border-emerald-600 shadow-sm';
+    } else if (evt.registration === 'Rejected' || evt.registration === 'Declined') {
+      statusText = evt.registration === 'Declined' ? 'Declined' : 'Rejected';
+      statusColors = 'bg-red-500 text-white border-red-600 shadow-sm';
+    } else if (evt.registration === 'Pending Approval') {
+      statusText = 'Pending Admin Approval';
+      statusColors = 'bg-yellow-500 text-white border-yellow-600 shadow-sm';
+    } else if (!evt.registration || evt.registration === 'Unpublished' || evt.registration === 'Pending') {
+      if (evt.isPast || evt.status === 'Legacy Archive' || evt.status === 'Past') {
+        statusText = 'Not Participated';
+        statusColors = 'bg-gray-500 text-white border-gray-600 shadow-sm';
+      } else {
+        showRegisterBtn = true;
+      }
+    } else if (evt.isPast || evt.status === 'Legacy Archive' || evt.status === 'Past') {
+      statusText = 'Not Participated';
+      statusColors = 'bg-gray-500 text-white border-gray-600 shadow-sm';
+    }
+
+    const isEvtPast = evt.isPast || evt.status === 'Past' || evt.status === 'Legacy Archive' || checkIsPastEvent(evt.startDate || evt.date, evt.duration || '1 Day');
+    const isLive = !isEvtPast && (evt.status === 'Live' || isEventLiveToday(evt.startDate || evt.date, evt.duration || '1 Day'));
+    const canLaunchPos = Boolean(evt.livePosEnabled && isLive && (evt.registration === 'Registered' || evt.registration === 'Approved'));
+    const isReapplyEligible = evt.registration === 'Rejected' || evt.registration === 'Declined';
+
+    return {
+      sold, rev, cleanDuration, month, year, addressStr, formatColor, categoryColor,
+      evtAuthors, totalBooksVal, totalRevVal, statusText, statusColors,
+      showRegisterBtn, isEvtPast, canLaunchPos, isReapplyEligible
+    };
+  };
+
   const handleOpenRegistrationForm = (evt: any, isReapply: boolean = false) => {
     setSelectedInvite(evt);
-    setExpandedEventId(evt.id);
-
-    setTimeout(() => {
-        document.getElementById('event-row-' + evt.id)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }, 100);
 
     if (isReapply) {
         const previousEventBooks = getEventBooks(evt.id);
@@ -4956,6 +5115,8 @@ function EventsDashboard({ registrations, dashboardData, initialView = 'events' 
     } else {
         setOptInBooks(books.map((b: any) => ({ bookId: b.id.toString(), title: b.title, stock: Math.min(10, b.stock || 0), included: true, availableStock: b.stock || 0 })));
     }
+
+    setIsOptInModalOpen(true);
   };
 
   const validParticipations = allEvents.filter((evt: any) => {
@@ -5249,6 +5410,19 @@ function EventsDashboard({ registrations, dashboardData, initialView = 'events' 
              );
           })()}
           {(() => {
+             const pendingPaymentEvents = allEvents.filter((evt: any) => isEventPaymentPending(evt) && !evt.isPast);
+             if (pendingPaymentEvents.length === 0) return null;
+             return (
+               <div className="mb-4 space-y-4 animate-fade-in-up">
+                 {pendingPaymentEvents.map((evt: any) => (
+                   <React.Fragment key={`pay-top-${evt.id}`}>
+                     {renderEventPaymentBox(evt, 'top-pay', true)}
+                   </React.Fragment>
+                 ))}
+               </div>
+             );
+          })()}
+          {(() => {
              const pendingActionEvents = allEvents.filter((evt: any) => evt.registration === 'Pending' && !evt.isPast);
              if (pendingActionEvents.length === 0) return null;
              return (
@@ -5306,13 +5480,7 @@ function EventsDashboard({ registrations, dashboardData, initialView = 'events' 
                            onClick={(e) => {
                               e.preventDefault();
                               e.stopPropagation();
-                              setSelectedInvite(evt);
-                              setOptInBooks(books.map((b: any) => ({ bookId: b.id.toString(), title: b.title, stock: Math.min(10, b.stock || 0), included: true, availableStock: b.stock || 0 })));
-
-                              setExpandedEventId(evt.id);
-                              setTimeout(() => {
-                                 document.getElementById('event-row-' + evt.id)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                              }, 100);
+                              handleOpenRegistrationForm(evt, false);
                            }} 
                            className="bg-red-600 hover:bg-red-700 text-white px-5 py-2.5 rounded-xl text-[11px] font-black uppercase tracking-widest transition-all shadow-xl active:scale-95 flex items-center gap-1.5 border-2 border-transparent hover:border-red-400"
                          >
@@ -5507,7 +5675,194 @@ function EventsDashboard({ registrations, dashboardData, initialView = 'events' 
 
           
 
-          <div className="mt-0 border border-black overflow-x-auto shadow-sm rounded-xl mb-4 overscroll-x-contain touch-pan-x">
+          {/* Mobile Card View (< md) */}
+          <div className="md:hidden space-y-3 mb-4">
+            {filteredEvents.length === 0 && (
+              <div className="p-6 text-center text-sm text-paa-gray-text italic bg-white border border-gray-200 rounded-xl shadow-sm">
+                No events found.
+              </div>
+            )}
+            {filteredEvents.map((evt: any, i: number) => {
+              const meta = getEventCardMeta(evt);
+              const isExpanded = expandedEventId === evt.id;
+              const currentBooks = evt.isInvite ? getEventBooks(evt.id) : (evt.books || []);
+
+              return (
+                <div
+                  key={`mobile-evt-${evt.id}-${i}`}
+                  className={`bg-white rounded-xl border p-4 shadow-sm transition-all ${isExpanded ? 'border-paa-navy ring-1 ring-paa-navy/20' : 'border-gray-200'}`}
+                >
+                  <div className="flex items-start justify-between gap-2 mb-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 mb-1">
+                        <span className="text-[10px] font-black text-gray-400">#{filteredEvents.length - i}</span>
+                        {evt.eventType && (
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold capitalize ${meta.formatColor}`}>
+                            {evt.eventType}
+                          </span>
+                        )}
+                        {evt.category && (
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold capitalize ${meta.categoryColor}`}>
+                            {evt.category}
+                          </span>
+                        )}
+                      </div>
+                      <h4 className="font-bold text-sm text-paa-navy leading-snug">{evt.name}</h4>
+                    </div>
+                    {!meta.showRegisterBtn && (
+                      <span className={`px-2 py-1 rounded text-[10px] font-bold uppercase tracking-wider shrink-0 ${meta.statusColors}`}>
+                        {meta.statusText}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs text-gray-600 mb-3 bg-gray-50/80 p-2.5 rounded-lg border border-gray-100">
+                    <div className="flex items-center gap-1.5 truncate">
+                      <CalendarIcon className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                      <span className="truncate font-medium">{meta.month} {meta.year} • {meta.cleanDuration}</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 truncate">
+                      <MapPin className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                      <span className="truncate font-medium capitalize">{meta.addressStr}</span>
+                    </div>
+                    <div>
+                      <span className="text-gray-400">Sold:</span> <strong className="text-paa-navy">{meta.sold}</strong>
+                    </div>
+                    <div>
+                      <span className="text-gray-400">Your Rev:</span> <strong className="text-emerald-700">₹{meta.rev}</strong>
+                    </div>
+                    <div className="col-span-2 flex items-center justify-between pt-1 border-t border-gray-200/70">
+                      <span className="text-gray-400">Fee / Invest:</span>
+                      <span className="font-bold text-orange-700">
+                        {evt.status === 'Legacy Archive' ? '-' : evt.isFeeExempt ? <span className="text-emerald-700">₹0 (Waived)</span> : evt.amountPaid ? `₹${evt.amountPaid}` : (evt.isPast ? '-' : (evt.registrationFee ? `₹${evt.registrationFee}` : '-'))}
+                      </span>
+                    </div>
+                  </div>
+
+                  {meta.isReapplyEligible && evt.rejectionReason && (
+                    <div className="mb-2.5 px-2.5 py-1.5 rounded-lg bg-red-50 border border-red-100 text-[11px] font-semibold text-red-700">
+                      Reason: {evt.rejectionReason}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap gap-2">
+                    {meta.showRegisterBtn && (
+                      <button
+                        onClick={() => handleOpenRegistrationForm(evt, false)}
+                        className="flex-1 min-w-[140px] bg-red-600 hover:bg-red-700 text-white px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all shadow-sm active:scale-95 flex items-center justify-center gap-1.5"
+                      >
+                        Register Now <ChevronRight className="w-4 h-4" />
+                      </button>
+                    )}
+
+                    {(meta.statusText === 'MAKE PAYMENT' || meta.statusText === 'REMAKE PAYMENT') && (
+                      <button
+                        onClick={() => setExpandedEventId(isExpanded ? null : evt.id)}
+                        className="flex-1 min-w-[140px] bg-amber-400 hover:bg-amber-500 text-amber-950 px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all shadow-sm flex items-center justify-center gap-1.5"
+                      >
+                        {meta.statusText} <ChevronDown className={`w-4 h-4 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
+                      </button>
+                    )}
+
+                    {meta.isReapplyEligible && (
+                      <button
+                        onClick={() => handleOpenRegistrationForm(evt, true)}
+                        className="flex-1 min-w-[120px] bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 px-3 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" /> Reapply
+                      </button>
+                    )}
+
+                    {meta.canLaunchPos && (
+                      <button
+                        onClick={() => window.open('/dashboard/pos/' + evt.id, '_blank')}
+                        className="flex-1 min-w-[130px] bg-blue-600 hover:bg-blue-700 text-white px-3 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-sm"
+                      >
+                        <span className="w-2 h-2 bg-emerald-400 rounded-full animate-pulse"></span> Launch POS
+                      </button>
+                    )}
+
+                    <button
+                      onClick={() => setExpandedEventId(isExpanded ? null : evt.id)}
+                      className="px-3.5 py-2.5 rounded-xl border border-gray-200 bg-gray-50 hover:bg-gray-100 text-xs font-bold text-paa-navy flex items-center justify-center gap-1 ml-auto"
+                    >
+                      {isExpanded ? 'Hide Details' : 'Details'}
+                      <ChevronDown className={`w-3.5 h-3.5 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
+                    </button>
+                  </div>
+
+                  {isExpanded && (
+                    <div className="mt-3 pt-3 border-t border-gray-200 space-y-3">
+                      {evt.bannerUrl && (
+                        <div className="rounded-lg overflow-hidden border border-gray-200 aspect-video max-h-40 w-full">
+                          <img
+                            src={evt.bannerUrl.match(/^(http|data:)/) ? evt.bannerUrl : `${import.meta.env.VITE_API_URL || "http://localhost:3001"}${evt.bannerUrl}`}
+                            alt={evt.name}
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                      )}
+                      <div className="text-xs text-gray-600 space-y-1">
+                        <div><span className="font-semibold text-gray-800">Date & Timings:</span> {!isNaN(new Date(evt.startDate || evt.date).getTime()) ? new Date(evt.startDate || evt.date).toLocaleDateString() : '-'} • {(evt.startTime && evt.endTime) ? `${evt.startTime}-${evt.endTime}` : 'TBA'}</div>
+                        <div><span className="font-semibold text-gray-800">Participating Authors:</span> {meta.evtAuthors} &nbsp;|&nbsp; <span className="font-semibold text-gray-800">Total Books Sold:</span> {meta.totalBooksVal}</div>
+                      </div>
+
+                      {((evt.livePosEnabled) || dashboardData?.authorProfile?.email === 'arvindpuri1492@gmail.com') && (evt.registration === 'Registered' || evt.registration === 'Approved' || evt.registration === 'Participated') && (
+                        <button
+                          onClick={() => window.open('/dashboard/pos/' + evt.id + '?summary=true', '_blank')}
+                          className="w-full bg-indigo-600 text-white hover:bg-indigo-700 px-4 py-2 rounded-lg font-bold text-xs uppercase tracking-wider"
+                        >
+                          Day-Wise Sales Report
+                        </button>
+                      )}
+
+                      {isEventPaymentPending(evt) && renderEventPaymentBox(evt, 'mobile-pay', false)}
+
+                      {evt.registration === 'Approved' && (evt.paymentStatus === 'Pending Verification' || evt.paymentProofUrl) && (
+                        <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-800 flex items-center gap-2">
+                          <span className="w-2 h-2 bg-blue-500 rounded-full animate-pulse shrink-0"></span>
+                          <span><strong>Payment Under Verification:</strong> Your payment is being reviewed by the admin.</span>
+                        </div>
+                      )}
+
+                      <div>
+                        <h5 className="font-bold text-xs text-gray-700 mb-2 flex items-center gap-1.5">
+                          {evt.isPast ? <><Package className="w-3.5 h-3.5" /> Sales Breakdown</> : <><BookOpen className="w-3.5 h-3.5" /> Book Inventory</>}
+                        </h5>
+                        {currentBooks.length === 0 ? (
+                          <p className="text-xs text-gray-500 italic bg-gray-50 p-2.5 rounded-lg border border-dashed border-gray-200">
+                            {evt.status === 'Legacy Archive' ? 'Legacy aggregate data.' : (evt.isPast && !evt.isDataUpdated) ? 'Data pending publication.' : 'No book inventory recorded.'}
+                          </p>
+                        ) : (
+                          <div className="space-y-1.5">
+                            {currentBooks.map((b: any, j: number) => {
+                              const bDetails = books.find(book => book.id === b.bookId);
+                              return (
+                                <div key={j} className="flex justify-between items-center bg-gray-50 p-2.5 rounded-lg text-xs border border-gray-100 gap-2">
+                                  <span className="font-semibold text-gray-800 truncate flex-1">{b.title || bDetails?.title || 'Unknown'}</span>
+                                  {evt.isPast ? (
+                                    <span className="font-mono text-[11px] text-emerald-700 font-bold shrink-0">
+                                      Sold: {b.soldStock || b.sold || 0} (₹{(b.soldStock || b.sold || 0) * (b.overrideMrp || b.mrp || b.book?.mrp || bDetails?.mrp || 0)})
+                                    </span>
+                                  ) : (
+                                    <span className="font-mono text-[11px] text-indigo-700 font-bold shrink-0">
+                                      Listed: {b.listedStock || 0}
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hidden md:block mt-0 border border-black overflow-x-auto shadow-sm rounded-xl mb-4 overscroll-x-contain touch-pan-x">
             <table className="w-full text-left text-[11px] border-collapse border-[1.5px] border-black">
               <thead className="bg-[#FFE600] border-b-2 border-black">
                 <tr>
@@ -5767,7 +6122,7 @@ function EventsDashboard({ registrations, dashboardData, initialView = 'events' 
                     </tr>
                     {expandedEventId === evt.id && (
                        <tr className="bg-[#f8fafc] border-b border-gray-100 shadow-inner">
-                          <td colSpan={13} className="p-0">
+                          <td colSpan={15} className="p-0">
                              <div className="flex flex-col xl:flex-row gap-8 px-8 py-6 border-l-4 border-indigo-400 ml-6 my-4 bg-white rounded-r-xl shadow-sm mr-6">
                                 <div className="flex-1 min-w-[300px] flex flex-col gap-5">
                                    <div className="flex gap-6">
@@ -5876,40 +6231,7 @@ function EventsDashboard({ registrations, dashboardData, initialView = 'events' 
                                     </div>
                                 ) : (
                                 <div className="flex-1 min-w-[300px] flex flex-col animate-fade-in-up">
-                                   {evt.registration === 'Approved' && !evt.isFeeExempt && (evt.registrationFee > 0 || evt.charges > 0 || evt.amountPaid > 0) && evt.paymentStatus !== 'Paid' && evt.paymentStatus !== 'Pending Verification' && !evt.paymentProofUrl && (
-                                     <div className={`mb-4 p-4 rounded text-sm shadow-sm ${evt.paymentStatus === 'Rejected' ? 'bg-red-50 border border-red-200 text-red-800' : 'bg-yellow-50 border border-yellow-200 text-yellow-800'}`}>
-                                       <h5 className="font-bold mb-2">{evt.paymentStatus === 'Rejected' ? 'Payment Rejected - Remake Payment' : 'Registration Approved - Pending Payment'}</h5>
-                                       <p className="text-xs mb-3">{evt.paymentStatus === 'Rejected' ? 'Your previous payment was rejected. Please re-check the amount or transaction ID and remake the payment.' : `Please pay the fee of ₹${evt.amountPaid > 0 ? evt.amountPaid : (evt.registrationFee || evt.charges)} to confirm participation.`}</p>
-                                       <div className="flex flex-col sm:flex-row gap-4 border-t border-yellow-200 pt-3">
-                                          <div>
-                                             <div className="text-[10px] font-bold mb-2 uppercase tracking-widest text-yellow-900">Scan to Pay</div>
-                                             <img src={qrCode} alt="Payment QR" className="w-20 h-20 object-contain bg-white p-1 border border-yellow-300 rounded shadow-sm" />
-                                          </div>
-                                          <div className="flex-1 flex flex-col justify-center gap-2">
-                                            <input type="file" accept="image/*" id={`pay-proof-${evt.id}`} className="text-xs bg-white p-1 rounded border border-yellow-300 w-full" />
-                                            <input type="text" id={`pay-txn-${evt.id}`} placeholder="Transaction ID / UTR" className="text-xs bg-white p-1.5 rounded border border-yellow-300 w-full placeholder-gray-400" />
-                                            <button 
-                                              onClick={(e) => {
-                                                const fileInput = document.getElementById(`pay-proof-${evt.id}`) as HTMLInputElement;
-                                                const txnInput = document.getElementById(`pay-txn-${evt.id}`) as HTMLInputElement;
-                                                const file = fileInput?.files?.[0];
-                                                const txn = txnInput?.value?.trim();
-                                                if (!file) {
-                                                  toast.error('Please upload payment screenshot');
-                                                  return;
-                                                }
-                                                if (!txn) {
-                                                  toast.error('Please enter the Transaction ID / UTR');
-                                                  return;
-                                                }
-                                                handleSubmitEventPayment(evt.id, file, evt.isActivity !== true, txn);
-                                              }}
-                                              className="bg-paa-navy text-white text-xs font-bold py-1.5 rounded hover:bg-paa-gold hover:text-paa-navy transition-colors"
-                                            >Submit Payment</button>
-                                          </div>
-                                       </div>
-                                     </div>
-                                   )}
+                                   {isEventPaymentPending(evt) && renderEventPaymentBox(evt, 'row-pay', false)}
                                    {evt.registration === 'Approved' && (evt.paymentStatus === 'Pending Verification' || evt.paymentProofUrl) && (
                                      <div className="mb-4 p-3 bg-blue-50 border border-blue-200 rounded text-sm text-blue-800 shadow-sm flex items-center gap-2">
                                        <span className="w-2 h-2 bg-blue-500 rounded-full animate-pulse"></span>
@@ -6603,83 +6925,122 @@ function EventsDashboard({ registrations, dashboardData, initialView = 'events' 
         );
       })()}
       
-      <Modal isOpen={isOptInModalOpen} onClose={() => setIsOptInModalOpen(false)} title={`Review Invite: ${selectedInvite?.name}`}>
+      <Modal isOpen={isOptInModalOpen} onClose={() => setIsOptInModalOpen(false)} title={`${selectedInvite?.registration === 'Rejected' || selectedInvite?.registration === 'Declined' ? 'Reapply' : 'Register'}: ${selectedInvite?.name || ''}`}>
     {selectedInvite && (
-      <div className="space-y-6">
-        <div className="bg-blue-50 p-4 rounded-lg border border-blue-100">
-          <h3 className="font-bold text-blue-900 mb-1">Event Invitation</h3>
-          <p className="text-sm text-blue-800 mb-3">You have been invited to participate in this event. Please select the books you want to bring.</p>
-          <details className="bg-white rounded-lg p-3 text-sm text-gray-700 border border-blue-200 cursor-pointer shadow-sm mb-4">
-            <summary className="font-bold text-paa-navy focus:outline-none">View Event Details ▼</summary>
-            <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
-              <div><span className="font-semibold">Date:</span> {new Date(selectedInvite.startDate || selectedInvite.date).toLocaleDateString()}</div>
-              <div><span className="font-semibold">Location:</span> {selectedInvite.location || selectedInvite.venue || 'TBA'}</div>
-              <div><span className="font-semibold">Duration:</span> {selectedInvite.durationDays ? `${selectedInvite.durationDays} Days` : 'N/A'}</div>
-              <div><span className="font-semibold">Type:</span> {selectedInvite.type || 'N/A'}</div>
-              {selectedInvite.description && <div className="col-span-2"><span className="font-semibold">Description:</span> {selectedInvite.description}</div>}
-            </div>
-          </details>
-          {selectedInvite.isFeeExempt ? (
-            <div className="mt-3 p-3 bg-emerald-50 border border-emerald-200 rounded text-sm text-emerald-800 font-medium flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>Registration Fee: <strong>Free (₹0 Fee Waived by Admin)</strong></span>
-            </div>
-          ) : selectedInvite.registrationFee > 0 && (
-            <div className="mt-3 p-3 bg-yellow-50 border border-yellow-200 rounded text-sm text-yellow-800 font-medium">
-              Registration Fee: ₹{selectedInvite.registrationFee}
-              <div className="mt-2 text-xs">
-                Payment will be requested upon approval. You do not need to pay now.
-              </div>
-            </div>
+      <div className="space-y-4">
+        {(selectedInvite.registration === 'Rejected' || selectedInvite.registration === 'Declined') && (
+          <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 font-bold text-xs flex items-center gap-2 uppercase tracking-wide">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>Reason: {selectedInvite.rejectionReason || 'Declined by administrator.'}</span>
+          </div>
+        )}
+
+        <div className="bg-blue-50 p-3.5 sm:p-4 rounded-xl border border-blue-100">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-blue-900 font-semibold mb-2">
+            <span>Date: {new Date(selectedInvite.startDate || selectedInvite.date).toLocaleDateString()}</span>
+            <span>{selectedInvite.durationDays ? `${selectedInvite.durationDays} Days` : selectedInvite.duration || 'N/A'}</span>
+          </div>
+          <div className="text-xs text-blue-800 mb-2">
+            <span className="font-semibold">Venue:</span> {selectedInvite.location || selectedInvite.venue || 'TBA'}
+          </div>
+          {selectedInvite.description && (
+            <details className="bg-white rounded-lg p-2.5 text-xs text-gray-700 border border-blue-200 cursor-pointer">
+              <summary className="font-bold text-paa-navy focus:outline-none">View Event Description</summary>
+              <p className="mt-2 leading-relaxed">{selectedInvite.description}</p>
+            </details>
           )}
+          {selectedInvite.isFeeExempt ? (
+            <div className="mt-3 p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-xs sm:text-sm text-emerald-800 font-medium flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>Registration Fee: <strong>₹0 (Fee Waived by Admin)</strong></span>
+            </div>
+          ) : selectedInvite.registrationFee > 0 && (() => {
+            const selectedBooksCount = optInBooks.filter((b: any) => b.included).length;
+            const totalFee = selectedInvite.feeType === 'Per Title' ? selectedInvite.registrationFee * selectedBooksCount : selectedInvite.registrationFee;
+            return (
+              <div className="mt-3 p-3 bg-yellow-50 border border-yellow-200 rounded-lg text-xs sm:text-sm text-yellow-900">
+                <div className="flex justify-between items-center font-bold">
+                  <span>Total Registration Fee:</span>
+                  <span className="text-lg font-black text-paa-navy">₹{totalFee}</span>
+                </div>
+                {selectedInvite.feeType === 'Per Title' && (
+                  <div className="text-[11px] text-yellow-700 mt-0.5">(₹{selectedInvite.registrationFee} per title × {selectedBooksCount} selected)</div>
+                )}
+                <div className="mt-1.5 text-[11px] font-semibold text-yellow-800">
+                  Payment will be requested after approval. You do not need to pay now.
+                </div>
+              </div>
+            );
+          })()}
         </div>
 
         <div>
-          <h4 className="font-bold text-gray-800 mb-3 border-b pb-2">Select Books for Event</h4>
-          <div className="space-y-3 max-h-64 overflow-y-auto">
+          <h4 className="font-bold text-sm text-gray-800 mb-2 border-b pb-2">Select Books & Stock for Event</h4>
+          <div className="space-y-2.5 max-h-[34dvh] overflow-y-auto pr-1">
             {optInBooks.map((b, idx) => (
-              <div key={idx} className={`flex items-center justify-between p-3 rounded-lg border ${b.included ? 'border-paa-navy bg-paa-navy/5' : 'border-gray-200 bg-gray-50'}`}>
-                <div className="flex items-center gap-3">
-                  <button
-                    onClick={() => {
+              <div key={idx} className={`flex items-center justify-between gap-2.5 p-2.5 sm:p-3 rounded-xl border ${b.included ? 'border-paa-navy bg-paa-navy/5' : 'border-gray-200 bg-gray-50'}`}>
+                <label className="flex items-center gap-2.5 flex-1 min-w-0 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={b.included}
+                    onChange={e => {
                       const newBooks = [...optInBooks];
-                      newBooks[idx].included = !newBooks[idx].included;
+                      newBooks[idx].included = e.target.checked;
                       setOptInBooks(newBooks);
                     }}
-                    className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-lg ${b.included ? 'bg-red-100 text-red-600 hover:bg-red-200' : 'bg-green-100 text-green-600 hover:bg-green-200'}`}
-                  >
-                    {b.included ? '-' : '+'}
-                  </button>
-                  <div>
-                    <div className={`font-semibold ${b.included ? 'text-paa-navy' : 'text-gray-400 line-through'}`}>{b.title}</div>
-                    {b.included && <div className="text-xs text-gray-500">Status: Selected</div>}
+                    className="w-4 h-4 text-paa-navy focus:ring-paa-navy rounded shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <div className={`font-semibold text-sm truncate ${b.included ? 'text-paa-navy' : 'text-gray-400 line-through'}`}>{b.title}</div>
+                    <div className="text-[11px] text-gray-500">Available stock: {b.availableStock}</div>
                   </div>
-                </div>
+                </label>
                 {b.included && (
-                  <div className="flex flex-col items-end">
-                    <label className="text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-1">Stock</label>
+                  <div className="flex flex-col items-end shrink-0">
+                    <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-0.5">Qty</label>
                     <input
                       type="number"
                       min="1"
                       value={b.stock}
                       onChange={(e) => {
+                        const val = parseInt(e.target.value) || 0;
+                        if (val > b.availableStock) {
+                          toast.error(`Stock Exceeded! You only have ${b.availableStock} in inventory.`);
+                          return;
+                        }
                         const newBooks = [...optInBooks];
-                        newBooks[idx].stock = parseInt(e.target.value) || 0;
+                        newBooks[idx].stock = val;
                         setOptInBooks(newBooks);
                       }}
-                      className="w-20 border border-gray-300 rounded p-1 text-center font-mono text-sm"
+                      className="w-16 border border-gray-300 bg-white rounded-lg p-1.5 text-center font-mono text-base sm:text-sm"
                     />
                   </div>
                 )}
               </div>
             ))}
-            {optInBooks.length === 0 && <p className="text-sm text-gray-500 italic">No approved books found in your catalog.</p>}
+            {optInBooks.length === 0 && (
+              <p className="text-xs sm:text-sm text-gray-500 italic bg-gray-50 p-3 rounded-lg border border-dashed border-gray-300">
+                No approved books found in your catalogue.
+              </p>
+            )}
           </div>
         </div>
 
-        <div className="flex justify-end gap-3 pt-4 border-t border-gray-200">
-          <button onClick={() => handleOptInSubmit('reject')} className="px-6 py-2 rounded-lg font-bold text-red-700 bg-red-50 hover:bg-red-100 transition-colors border border-red-200">Decline Invite</button>
-          <button onClick={() => handleOptInSubmit('approve')} className="px-6 py-2 rounded-lg font-bold text-white bg-paa-navy hover:brightness-110 transition-all shadow-md">Accept & Register</button>
+        <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 pt-3 border-t border-gray-200 bg-white sticky bottom-0">
+          <button
+            disabled={isSubmittingOptIn}
+            onClick={() => handleOptInSubmit('reject')}
+            className="w-full sm:w-auto px-5 py-2.5 rounded-xl font-bold text-sm text-red-700 bg-red-50 hover:bg-red-100 transition-colors border border-red-200 disabled:opacity-50"
+          >
+            Decline Invite
+          </button>
+          <button
+            disabled={isSubmittingOptIn}
+            onClick={() => handleOptInSubmit('approve')}
+            className="w-full sm:w-auto px-6 py-2.5 rounded-xl font-bold text-sm text-white bg-paa-navy hover:brightness-110 transition-all shadow-md flex items-center justify-center gap-2 disabled:opacity-75 disabled:cursor-wait"
+          >
+            {isSubmittingOptIn ? <><span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></span> Submitting...</> : 'Submit Opt-In'}
+          </button>
         </div>
       </div>
     )}

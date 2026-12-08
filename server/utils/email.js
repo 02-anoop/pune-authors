@@ -20,7 +20,7 @@ if (process.env.EMAIL_USER && process.env.EMAIL_PASS) {
 } else {
   mailTransporter = nodemailer.createTransport({ streamTransport: true, newline: 'windows' });
 }
-const sendNotificationEmail = async (to, subject, htmlBody) => {
+const sendNotificationEmail = async (to, subject, htmlBody, options = {}) => {
   if (!to) return;
   try {
     const textBody = htmlBody.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
@@ -31,6 +31,7 @@ const sendNotificationEmail = async (to, subject, htmlBody) => {
         subject, 
         html: htmlBody, 
         text: textBody,
+        ...(options.attachments ? { attachments: options.attachments } : {}),
       });
       console.log(`[EMAIL SENT] to ${to}: ${subject}`);
     } else {

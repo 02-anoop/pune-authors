@@ -2,7 +2,6 @@ import { useState, useEffect } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import axios from "axios";
 import { ArrowRight, Eye, EyeOff, ShoppingCart } from "lucide-react";
-import FocusTrap from 'focus-trap-react';
 import { toast } from "sonner";
 
 export function AuthPage({ type }: { type: "login" | "signup" }) {
@@ -102,9 +101,14 @@ export function AuthPage({ type }: { type: "login" | "signup" }) {
         navigate(`/login?role=${roleSelection}${redirectQuery}`);
       } else {
         const res = await axios.post(`${import.meta.env.VITE_API_URL || "http://localhost:3001"}/api/auth/login`, { email, password });
-        
+
         if (res.data.role !== roleSelection) {
-          alert(`Error: Invalid credentials for ${roleSelection} login. This account belongs to a ${res.data.role}.`);
+          const roleLabelMap: Record<string, string> = { CUSTOMER: "Reader", AUTHOR: "Author", ADMIN: "Admin" };
+          const selectedLabel = roleLabelMap[roleSelection] || roleSelection;
+          const actualLabel = roleLabelMap[res.data.role] || res.data.role;
+          const msg = `Invalid credentials for ${selectedLabel} login. This account belongs to ${actualLabel}. Please select the ${actualLabel} tab above.`;
+          setSignupError(msg);
+          alert(`Error: ${msg}`);
           setLoading(false);
           return;
         }
@@ -136,18 +140,18 @@ export function AuthPage({ type }: { type: "login" | "signup" }) {
     }
   };
 
-  const inputStyle = {
-    width: "100%",
-    padding: "0.8rem 0",
-    border: "none",
-    borderBottom: "1px solid #eaeaea",
-    background: "transparent",
-    fontSize: 13,
-    fontFamily: "var(--font-body)",
-    color: "#111",
-    outline: "none",
-    transition: "border-color 0.2s",
-  };
+  const inputClass = "w-full px-4 py-3 rounded-xl border border-paa-navy/15 bg-white text-base sm:text-sm text-paa-navy outline-none focus:border-paa-navy focus:ring-2 focus:ring-paa-navy/10 transition-all placeholder:text-gray-400";
+
+  const roleTabs = (type === "login"
+    ? [
+        { id: "CUSTOMER" as const, label: "Reader" },
+        { id: "AUTHOR" as const, label: "Author" },
+        { id: "ADMIN" as const, label: "Admin" },
+      ]
+    : [
+        { id: "CUSTOMER" as const, label: "Reader" },
+        { id: "AUTHOR" as const, label: "Author" },
+      ]);
 
   return (
     <div className="min-h-screen flex bg-[#F8FAFC] font-sans text-paa-navy">
@@ -179,56 +183,53 @@ export function AuthPage({ type }: { type: "login" | "signup" }) {
       </div>
 
       {/* RIGHT SIDE (Form) */}
-      <div className="flex-1 flex items-center justify-center p-8 md:p-16">
-        <div className="w-full max-w-[420px] mt-32">
-          {/* Role Tabs */}
-          <div className="flex gap-6 border-b border-paa-navy/10 mb-10">
-            <button 
-              type="button" 
-              onClick={() => {
-                setRoleSelection("CUSTOMER");
-                setOtpStep(false);
-                setForgotPasswordStep(false);
-                setSignupError("");
-              }}
-              className={`pb-3 text-xs font-bold uppercase tracking-widest transition-all duration-300 mb-[-1px] ${roleSelection === "CUSTOMER" ? "text-paa-navy border-b-2 border-paa-navy" : "text-gray-400 border-b-2 border-transparent hover:text-paa-navy/70"}`}
-            >
-              Reader
-            </button>
-            <button 
-              type="button" 
-              onClick={() => {
-                setRoleSelection("AUTHOR");
-                setOtpStep(false);
-                setForgotPasswordStep(false);
-                setSignupError("");
-              }}
-              className={`pb-3 text-xs font-bold uppercase tracking-widest transition-all duration-300 mb-[-1px] ${roleSelection === "AUTHOR" ? "text-paa-navy border-b-2 border-paa-navy" : "text-gray-400 border-b-2 border-transparent hover:text-paa-navy/70"}`}
-            >
-              Author
-            </button>
-            {type === "login" && (
-              <button 
-                type="button" 
-                onClick={() => {
-                  setRoleSelection("ADMIN");
-                  setOtpStep(false);
-                  setForgotPasswordStep(false);
-                  setSignupError("");
-                }}
-                className={`pb-3 text-xs font-bold uppercase tracking-widest transition-all duration-300 mb-[-1px] ${roleSelection === "ADMIN" ? "text-paa-navy border-b-2 border-paa-navy" : "text-gray-400 border-b-2 border-transparent hover:text-paa-navy/70"}`}
-              >
-                Admin
-              </button>
-            )}
+      <div className="flex-1 flex items-center justify-center px-4 pt-28 pb-10 sm:p-8 lg:p-16">
+        <div className="w-full max-w-[440px] lg:mt-16 bg-white lg:bg-transparent border border-paa-navy/10 lg:border-0 rounded-3xl lg:rounded-none p-6 sm:p-8 lg:p-0 shadow-sm lg:shadow-none">
+          <div className="lg:hidden mb-8">
+            <div className="text-[11px] font-bold tracking-[0.18em] uppercase text-paa-gold mb-2.5">
+              Pune Authors' Association
+            </div>
+            <h1 className="font-serif text-[1.75rem] font-medium text-paa-navy leading-tight mb-2">
+              {type === "login" ? "Sign in to your account" : "Create your account"}
+            </h1>
+            <p className="text-xs text-paa-navy/60 leading-relaxed">
+              {type === "login"
+                ? "Select your account type below and enter your credentials."
+                : "Select your role to set up your account."}
+            </p>
           </div>
 
-          <FocusTrap focusTrapOptions={{ initialFocus: false, escapeDeactivates: true, clickOutsideDeactivates: true }}>
-<form onSubmit={handleSubmit} className="flex flex-col gap-6">
+          {/* Role Tabs */}
+          <div className={`grid ${type === "login" ? "grid-cols-3" : "grid-cols-2"} gap-1.5 p-1.5 rounded-2xl bg-paa-navy/[0.05] border border-paa-navy/10 mb-7`}>
+            {roleTabs.map((tab) => {
+              const isSelected = roleSelection === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setRoleSelection(tab.id);
+                    setOtpStep(false);
+                    setForgotPasswordStep(false);
+                    setSignupError("");
+                  }}
+                  className={`py-2.5 px-3 rounded-xl text-xs font-bold uppercase tracking-wider transition-all duration-200 outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-paa-navy/25 ${
+                    isSelected
+                      ? "bg-white text-paa-navy shadow-sm border border-paa-navy/10"
+                      : "text-paa-navy/55 hover:text-paa-navy hover:bg-white/50 border border-transparent"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <form onSubmit={handleSubmit} className="flex flex-col gap-4 sm:gap-5">
             
             {type === "signup" && roleSelection === "AUTHOR" ? (
-              <div className="py-4">
-                <div className="bg-paa-gold/10 border border-paa-gold/20 rounded-2xl p-6 mb-8">
+              <div className="py-2">
+                <div className="bg-paa-gold/10 border border-paa-gold/20 rounded-2xl p-5 mb-6">
                   <p className="text-sm text-paa-navy leading-relaxed font-normal">
                     Authors must verify their email before beginning the application process. Your progress will be saved automatically.
                   </p>
@@ -238,24 +239,24 @@ export function AuthPage({ type }: { type: "login" | "signup" }) {
                   <>
                     <div className="mb-4 text-sm font-medium text-emerald-600">OTP sent to {email}. Please enter it below.</div>
                     <div className="mb-4">
-                      <input required type="text" placeholder="6-digit OTP" value={otp} onChange={(e) => setOtp(e.target.value)} className="w-full pb-3 border-b border-paa-navy/10 bg-transparent text-sm text-paa-navy outline-none focus:border-paa-navy transition-colors placeholder:text-gray-400" />
+                      <input required type="text" placeholder="6-digit OTP" value={otp} onChange={(e) => setOtp(e.target.value)} className={inputClass} />
                     </div>
                   </>
                 ) : (
-                  <>
-                    <div className="mb-4">
-                      <input required type="email" placeholder="Email Address" value={email} onChange={(e) => setEmail(e.target.value)} className="w-full pb-3 border-b border-paa-navy/10 bg-transparent text-sm text-paa-navy outline-none focus:border-paa-navy transition-colors placeholder:text-gray-400" />
+                  <div className="space-y-3.5 mb-5">
+                    <div>
+                      <input required type="email" placeholder="Email Address" value={email} onChange={(e) => setEmail(e.target.value)} className={inputClass} />
                     </div>
-                    <div className="relative mb-4">
-                      <input required type={showPassword ? "text" : "password"} placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} className="w-full pb-3 border-b border-paa-navy/10 bg-transparent text-sm text-paa-navy outline-none focus:border-paa-navy transition-colors placeholder:text-gray-400 pr-10" />
-                      <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-0 top-0 bottom-3 flex items-center justify-center text-gray-400 hover:text-paa-navy transition-colors">
-                        {showPassword ? <Eye size={16} /> : <EyeOff size={16} />}
+                    <div className="relative">
+                      <input required type={showPassword ? "text" : "password"} placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} className={`${inputClass} pr-11`} />
+                      <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-3 inset-y-0 flex items-center justify-center text-gray-400 hover:text-paa-navy transition-colors outline-none focus:outline-none">
+                        {showPassword ? <Eye size={17} /> : <EyeOff size={17} />}
                       </button>
                     </div>
-                    <div className="mb-4">
-                      <input required type={showPassword ? "text" : "password"} placeholder="Confirm Password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} className="w-full pb-3 border-b border-paa-navy/10 bg-transparent text-sm text-paa-navy outline-none focus:border-paa-navy transition-colors placeholder:text-gray-400" />
+                    <div>
+                      <input required type={showPassword ? "text" : "password"} placeholder="Confirm Password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} className={inputClass} />
                     </div>
-                  </>
+                  </div>
                 )}
 
                 {signupError && (
@@ -273,43 +274,43 @@ export function AuthPage({ type }: { type: "login" | "signup" }) {
                   </div>
                 )}
                 
-                <button type="submit" disabled={loading} className="dash-btn dash-btn-primary w-full flex justify-between items-center px-6 py-4 rounded-full text-xs">
+                <button type="submit" disabled={loading} className="dash-btn dash-btn-primary w-full flex justify-between items-center px-6 py-4 rounded-xl text-xs">
                   {loading ? "Processing..." : otpStep ? "Verify & Continue" : "Verify Email"} <ArrowRight size={14} />
                 </button>
               </div>
             ) : forgotPasswordStep ? (
-              <div className="py-4">
-                <div className="mb-8">
-                  <h3 className="text-xl font-serif text-paa-navy mb-2">Reset Password</h3>
-                  <p className="text-sm text-paa-gray-text">Enter your email to receive an OTP to reset your password.</p>
+              <div className="py-2">
+                <div className="mb-6">
+                  <h3 className="text-xl font-serif text-paa-navy mb-1.5">Reset Password</h3>
+                  <p className="text-xs sm:text-sm text-paa-gray-text">Enter your email to receive an OTP to reset your password.</p>
                 </div>
                 {otpStep ? (
-                  <>
-                    <div className="mb-4 text-sm font-medium text-emerald-600">OTP sent to {email}.</div>
-                    <div className="mb-4">
-                      <input required type="text" placeholder="6-digit OTP" value={otp} onChange={(e) => setOtp(e.target.value)} className="w-full pb-3 border-b border-paa-navy/10 bg-transparent text-sm text-paa-navy outline-none focus:border-paa-navy transition-colors placeholder:text-gray-400" />
+                  <div className="space-y-3.5 mb-5">
+                    <div className="text-sm font-medium text-emerald-600">OTP sent to {email}.</div>
+                    <div>
+                      <input required type="text" placeholder="6-digit OTP" value={otp} onChange={(e) => setOtp(e.target.value)} className={inputClass} />
                     </div>
-                    <div className="relative mb-4">
-                      <input required type={showPassword ? "text" : "password"} placeholder="New Password" value={password} onChange={(e) => setPassword(e.target.value)} className="w-full pb-3 border-b border-paa-navy/10 bg-transparent text-sm text-paa-navy outline-none focus:border-paa-navy transition-colors placeholder:text-gray-400 pr-10" />
-                      <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-0 top-0 bottom-3 flex items-center justify-center text-gray-400 hover:text-paa-navy transition-colors">
-                        {showPassword ? <Eye size={16} /> : <EyeOff size={16} />}
+                    <div className="relative">
+                      <input required type={showPassword ? "text" : "password"} placeholder="New Password" value={password} onChange={(e) => setPassword(e.target.value)} className={`${inputClass} pr-11`} />
+                      <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-3 inset-y-0 flex items-center justify-center text-gray-400 hover:text-paa-navy transition-colors outline-none focus:outline-none">
+                        {showPassword ? <Eye size={17} /> : <EyeOff size={17} />}
                       </button>
                     </div>
-                    <div className="mb-4">
-                      <input required type={showPassword ? "text" : "password"} placeholder="Confirm New Password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} className="w-full pb-3 border-b border-paa-navy/10 bg-transparent text-sm text-paa-navy outline-none focus:border-paa-navy transition-colors placeholder:text-gray-400" />
+                    <div>
+                      <input required type={showPassword ? "text" : "password"} placeholder="Confirm New Password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} className={inputClass} />
                     </div>
-                  </>
+                  </div>
                 ) : (
-                  <div className="mb-4">
-                    <input required type="email" placeholder="Email Address" value={email} onChange={(e) => setEmail(e.target.value)} className="w-full pb-3 border-b border-paa-navy/10 bg-transparent text-sm text-paa-navy outline-none focus:border-paa-navy transition-colors placeholder:text-gray-400" />
+                  <div className="mb-5">
+                    <input required type="email" placeholder="Email Address" value={email} onChange={(e) => setEmail(e.target.value)} className={inputClass} />
                   </div>
                 )}
                 {signupError && <div className="bg-red-50 border border-red-100 text-red-600 p-4 rounded-xl text-xs font-medium mb-4">{signupError}</div>}
                 
-                <button type="submit" disabled={loading} className="dash-btn dash-btn-primary w-full py-3.5 rounded-full">
+                <button type="submit" disabled={loading} className="dash-btn dash-btn-primary w-full py-3.5 rounded-xl">
                   {loading ? "Processing..." : otpStep ? "Reset Password" : "Send OTP"}
                 </button>
-                <button type="button" onClick={() => { setForgotPasswordStep(false); setOtpStep(false); setSignupError(""); }} className="w-full text-xs text-gray-500 hover:text-paa-navy font-medium mt-4">
+                <button type="button" onClick={() => { setForgotPasswordStep(false); setOtpStep(false); setSignupError(""); }} className="w-full text-xs text-gray-500 hover:text-paa-navy font-medium mt-4 py-1 outline-none focus:outline-none">
                   Back to Sign In
                 </button>
               </div>
@@ -318,36 +319,36 @@ export function AuthPage({ type }: { type: "login" | "signup" }) {
                 {type === "signup" && (
                   <>
                     <div>
-                      <input required type="text" placeholder="Full Name" value={name} onChange={(e) => setName(e.target.value)} className="w-full pb-3 border-b border-paa-navy/10 bg-transparent text-sm text-paa-navy outline-none focus:border-paa-navy transition-colors placeholder:text-gray-400" />
+                      <input required type="text" placeholder="Full Name" value={name} onChange={(e) => setName(e.target.value)} className={inputClass} />
                     </div>
                     <div>
-                      <input required type="tel" placeholder="Phone Number" value={phone} onChange={(e) => setPhone(e.target.value)} className="w-full pb-3 border-b border-paa-navy/10 bg-transparent text-sm text-paa-navy outline-none focus:border-paa-navy transition-colors placeholder:text-gray-400" />
+                      <input required type="tel" placeholder="Phone Number" value={phone} onChange={(e) => setPhone(e.target.value)} className={inputClass} />
                     </div>
                     <div>
-                      <input required type="text" placeholder="City / Address" value={address} onChange={(e) => setAddress(e.target.value)} className="w-full pb-3 border-b border-paa-navy/10 bg-transparent text-sm text-paa-navy outline-none focus:border-paa-navy transition-colors placeholder:text-gray-400" />
+                      <input required type="text" placeholder="City / Address" value={address} onChange={(e) => setAddress(e.target.value)} className={inputClass} />
                     </div>
                   </>
                 )}
 
                 <div>
-                  <input required type="email" placeholder="Email Address" value={email} onChange={(e) => setEmail(e.target.value)} className="w-full pb-3 border-b border-paa-navy/10 bg-transparent text-sm text-paa-navy outline-none focus:border-paa-navy transition-colors placeholder:text-gray-400" />
+                  <input required type="email" placeholder="Email Address" value={email} onChange={(e) => setEmail(e.target.value)} className={inputClass} />
                 </div>
 
                 <div className="relative">
-                  <input required type={showPassword ? "text" : "password"} placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} className="w-full pb-3 border-b border-paa-navy/10 bg-transparent text-sm text-paa-navy outline-none focus:border-paa-navy transition-colors placeholder:text-gray-400 pr-10" />
-                  <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-0 top-0 bottom-3 flex items-center justify-center text-gray-400 hover:text-paa-navy transition-colors">
-                    {showPassword ? <Eye size={16} /> : <EyeOff size={16} />}
+                  <input required type={showPassword ? "text" : "password"} placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} className={`${inputClass} pr-11`} />
+                  <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-3 inset-y-0 flex items-center justify-center text-gray-400 hover:text-paa-navy transition-colors outline-none focus:outline-none">
+                    {showPassword ? <Eye size={17} /> : <EyeOff size={17} />}
                   </button>
                 </div>
                 
                 {type === "login" && (
-                  <div className="flex justify-end -mt-2">
-                    <button type="button" onClick={() => { setForgotPasswordStep(true); setOtpStep(false); setSignupError(""); }} className="text-xs font-medium text-gray-500 hover:text-paa-navy">Forgot Password?</button>
+                  <div className="flex justify-end -mt-1">
+                    <button type="button" onClick={() => { setForgotPasswordStep(true); setOtpStep(false); setSignupError(""); }} className="text-xs font-medium text-paa-navy/65 hover:text-paa-navy py-1 outline-none focus:outline-none">Forgot Password?</button>
                   </div>
                 )}
 
                 {signupError && (
-                  <div className="bg-red-50 border border-red-100 text-red-600 p-4 rounded-xl text-xs font-medium mb-4 flex flex-col items-start gap-2">
+                  <div className="bg-red-50 border border-red-100 text-red-600 p-4 rounded-xl text-xs font-medium flex flex-col items-start gap-2">
                     <div>{signupError}</div>
                     {signupError === "An account with this email already exists." && (
                       <button 
@@ -364,16 +365,15 @@ export function AuthPage({ type }: { type: "login" | "signup" }) {
                 <button
                   disabled={loading}
                   type="submit"
-                  className={`dash-btn dash-btn-primary w-full flex justify-center items-center py-3.5 rounded-full mt-4 transition-all ${loading ? "opacity-70 cursor-not-allowed" : "hover:-translate-y-0.5"}`}
+                  className={`dash-btn dash-btn-primary w-full flex justify-center items-center py-3.5 rounded-xl mt-1 shadow-sm transition-all outline-none focus:outline-none ${loading ? "opacity-70 cursor-not-allowed" : "hover:-translate-y-0.5"}`}
                 >
                   {loading ? <span className="animate-pulse">Authenticating...</span> : type === "login" ? "Sign In" : "Create Account"}
                 </button>
               </>
             )}
           </form>
-</FocusTrap>
 
-          <div className="mt-12 text-xs text-gray-500 border-t border-paa-navy/10 pt-8 flex items-center justify-center gap-1.5 font-medium">
+          <div className="mt-8 text-xs text-gray-500 border-t border-paa-navy/10 pt-6 flex items-center justify-center gap-1.5 font-medium">
             {type === "login" ? (
               <>Don't have an account? <Link to={`/signup?role=${roleSelection}${redirectQuery}`} className="text-paa-navy font-bold border-b border-paa-navy pb-0.5 hover:text-paa-gold hover:border-paa-gold transition-colors">Sign up</Link></>
             ) : (
