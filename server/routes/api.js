@@ -9159,23 +9159,46 @@ router.delete('/api/pos/orders/:orderId', optionalVerifyToken, async (req, res) 
 router.post('/api/pos/events/:eventId/add-stock', optionalVerifyToken, async (req, res) => {
   try {
     const eventId = parseInt(req.params.eventId);
-    const { bookId, quantity } = req.body;
+    const targetBookId = parseInt(req.body.bookId);
+    const qty = parseInt(req.body.quantity);
+
+    if (!eventId || isNaN(eventId) || !targetBookId || isNaN(targetBookId) || isNaN(qty) || qty <= 0) {
+      return res.status(400).json({ error: 'Valid eventId, bookId, and positive quantity are required' });
+    }
+
+    let lowStockBook = null;
+    let bookAuthor = null;
 
     await prisma.$transaction(async (tx) => {
-      const eventBook = await tx.eventBook.findFirst({ where: { eventId, bookId } });
-      if (!eventBook) throw new Error('Book not in event');
+      const eventBook = await tx.eventBook.findFirst({ where: { eventId, bookId: targetBookId } });
+      if (!eventBook) {
+        const err = new Error('Book not in event');
+        err.statusCode = 404;
+        throw err;
+      }
 
-      const book = await tx.book.findUnique({ where: { id: bookId } });
+      const book = await tx.book.findUnique({ where: { id: targetBookId }, include: { author: true } });
+      if (!book) {
+        const err = new Error('Book not found');
+        err.statusCode = 404;
+        throw err;
+      }
+
+      if (book.stock < qty) {
+        const err = new Error(`Insufficient stock in main inventory for "${book.title}". Available: ${book.stock}, requested: ${qty}.`);
+        err.statusCode = 400;
+        throw err;
+      }
 
       const updatedBook = await tx.book.update({
-        where: { id: bookId },
-        data: { stock: { decrement: quantity } }
+        where: { id: targetBookId },
+        data: { stock: { decrement: qty } }
       });
 
       await tx.stockHistory.create({
         data: {
-          bookId: bookId,
-          changeQty: quantity,
+          bookId: targetBookId,
+          changeQty: -qty,
           lastStock: book.stock,
           currentStock: updatedBook.stock,
           status: 'Approved'
@@ -9184,14 +9207,27 @@ router.post('/api/pos/events/:eventId/add-stock', optionalVerifyToken, async (re
 
       await tx.eventBook.update({
         where: { id: eventBook.id },
-        data: { listedStock: { increment: quantity } }
+        data: { listedStock: { increment: qty } }
       });
+
+      bookAuthor = book.author;
+      if (updatedBook.stock < 10) {
+        lowStockBook = updatedBook;
+      }
     });
+
+    if (lowStockBook && bookAuthor) {
+      fireStockAlert(lowStockBook.id, lowStockBook.title, bookAuthor).catch(() => { });
+    }
+    if (bookAuthor?.email) {
+      invalidateCache(`author:dashboard:${bookAuthor.email}`);
+      invalidateCache(`author:events:${bookAuthor.email}`);
+    }
 
     res.json({ success: true });
   } catch (err) {
     console.error(err);
-    res.status(500).json({ error: err.message || 'Failed to add stock' });
+    res.status(err.statusCode || 500).json({ error: err.message || 'Failed to add stock' });
   }
 });
 // ----------------------------------------------------
