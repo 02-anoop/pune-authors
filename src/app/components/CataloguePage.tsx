@@ -1297,7 +1297,21 @@ export function CataloguePage() {
           ════════════════════════════════════════════ */}
           {activeCategory === "All" ? (
             <div className="category-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: "1.8rem", paddingBottom: "4rem" }}>
-              {(Object.keys(bookCategories).filter(cat => allBooks.some(b => b.genre === cat))).map((cat, idx) => {
+              {(() => {
+                const knownVisible = Object.keys(bookCategories).filter(cat => allBooks.some(b => b.genre === cat));
+                const extraVisible = Array.from(
+                  new Set(
+                    allBooks
+                      .map(b => b.genre)
+                      .filter(g => g && g !== "Unknown" && !(g in bookCategories))
+                  )
+                ).sort((a, b) => {
+                  if (a === "Other") return 1;
+                  if (b === "Other") return -1;
+                  return a.localeCompare(b);
+                });
+                return [...knownVisible, ...extraVisible];
+              })().map((cat) => {
                 const catBooksCount = allBooks.filter(b => b.genre === cat).length;
 
                 const c = getCategoryColor(cat);
@@ -1369,31 +1383,53 @@ export function CataloguePage() {
 
               {/* Subcategories & Filters */}
               <div className="search-filters-container" style={{ display: "flex", gap: "1rem", flexWrap: "wrap", alignItems: "center", borderTop: "1px solid #eaeaea", paddingTop: "1.5rem" }}>
-                {Object.keys(bookCategories[activeCategory as keyof typeof bookCategories] || {}).length > 0 && (
-                  <>
-                    <CustomSelect
-                      value={activeSubcategory}
-                      onChange={handleSubcategoryChange}
-                      options={[
-                        { label: "All Subcategories", value: "All" },
-                        ...["All", ...Object.keys(bookCategories[activeCategory as keyof typeof bookCategories] || {}).filter(sc => allBooks.some(b => b.genre === activeCategory && b.subGenre && b.subGenre.split(" > ")[0].trim() === sc))].filter(sc => sc !== "All").map(sc => ({ label: sc, value: sc }))
-                      ]}
-                      color={getCategoryColor(activeCategory).color} filled={true}
-                    />
+                {(() => {
+                  const activeCatBooks = allBooks.filter(b => b.genre === activeCategory);
+                  const bookSubcats = activeCatBooks
+                    .map(b => (b.subGenre ? b.subGenre.split(" > ")[0].trim() : ""))
+                    .filter(Boolean);
+                  const predefinedSubcats = Object.keys(bookCategories[activeCategory as keyof typeof bookCategories] || {})
+                    .filter(sc => bookSubcats.includes(sc));
+                  const availableSubcats = Array.from(new Set([...predefinedSubcats, ...bookSubcats]));
 
-                    {activeSubcategory !== "All" && (((bookCategories[activeCategory as keyof typeof bookCategories] as any)?.[activeSubcategory]) || []).length > 0 && (
+                  if (availableSubcats.length === 0) return null;
+
+                  const specificGenres = activeSubcategory !== "All"
+                    ? Array.from(new Set([
+                        ...(((bookCategories[activeCategory as keyof typeof bookCategories] as any)?.[activeSubcategory]) || [])
+                          .filter((ssc: string) => activeCatBooks.some(b => b.subGenre && b.subGenre.split(" > ")[0].trim() === activeSubcategory && b.subGenre.split(" > ")[1]?.trim() === ssc)),
+                        ...activeCatBooks
+                          .filter(b => b.subGenre && b.subGenre.split(" > ")[0].trim() === activeSubcategory && b.subGenre.split(" > ")[1]?.trim())
+                          .map(b => b.subGenre.split(" > ")[1].trim())
+                      ]))
+                    : [];
+
+                  return (
+                    <>
                       <CustomSelect
-                        value={activeSubSubcategory}
-                        onChange={setActiveSubSubcategory}
+                        value={activeSubcategory}
+                        onChange={handleSubcategoryChange}
                         options={[
-                          { label: "All Specific Genres", value: "All" },
-                          ...["All", ...(((bookCategories[activeCategory as keyof typeof bookCategories] as any)?.[activeSubcategory]) || []).filter((ssc: string) => allBooks.some(b => b.genre === activeCategory && b.subGenre && b.subGenre.split(" > ")[0].trim() === activeSubcategory && b.subGenre.split(" > ")[1]?.trim() === ssc))].filter(ssc => ssc !== "All").map(ssc => ({ label: ssc, value: ssc }))
+                          { label: "All Subcategories", value: "All" },
+                          ...availableSubcats.map(sc => ({ label: sc, value: sc }))
                         ]}
                         color={getCategoryColor(activeCategory).color} filled={true}
                       />
-                    )}
-                  </>
-                )}
+
+                      {activeSubcategory !== "All" && specificGenres.length > 0 && (
+                        <CustomSelect
+                          value={activeSubSubcategory}
+                          onChange={setActiveSubSubcategory}
+                          options={[
+                            { label: "All Specific Genres", value: "All" },
+                            ...specificGenres.map(ssc => ({ label: ssc, value: ssc }))
+                          ]}
+                          color={getCategoryColor(activeCategory).color} filled={true}
+                        />
+                      )}
+                    </>
+                  );
+                })()}
 
                 <div style={{ flex: 1, minWidth: 250, position: "relative" }}>
                   <Search size={18} color="#888" style={{ position: "absolute", left: 16, top: "50%", transform: "translateY(-50%)" }} />
