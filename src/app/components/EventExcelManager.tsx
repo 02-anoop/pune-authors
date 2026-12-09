@@ -20,6 +20,7 @@ export default function EventExcelManager({
 }) {
   const [authors, setAuthors] = useState<any[]>([]);
   const [editingAuthorId, setEditingAuthorId] = useState<string | null>(null);
+  const [bookToAddId, setBookToAddId] = useState<string>("");
   const [isSaving, setIsSaving] = useState(false);
   const [isReminding, setIsReminding] = useState(false);
   const [showAddParticipant, setShowAddParticipant] = useState(false);
@@ -323,6 +324,81 @@ export default function EventExcelManager({
     });
   };
 
+  const getAuthorCandidateBooks = (author: any) => {
+    const profileAuthor = platformAuthors?.find((a: any) => Number(a.id) === Number(author.authorId));
+    const combined = [
+      ...(author.author?.books || []),
+      ...(profileAuthor?.books || [])
+    ];
+    const seen = new Set<number>();
+    const existingIds = new Set<number>(
+      (author.books || [])
+        .map((b: any) => Number(b.bookId || b.book?.id || b.id))
+        .filter((id: number) => !isNaN(id))
+    );
+    return combined.filter((b: any) => {
+      const id = Number(b?.id);
+      if (!id || b.isArchived || seen.has(id) || existingIds.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+  };
+
+  const handleAddBookToAuthor = (authorId: string, bookIdStr: string) => {
+    const targetBookId = parseInt(bookIdStr);
+    if (!targetBookId || isNaN(targetBookId)) return;
+
+    setAuthors(prev => {
+      const next = [...prev];
+      const aIdx = next.findIndex(a => a.authorId === authorId);
+      if (aIdx === -1) return prev;
+      const author = { ...next[aIdx] };
+      const candidates = getAuthorCandidateBooks(author);
+      const bookObj = candidates.find((b: any) => Number(b.id) === targetBookId);
+      if (!bookObj) return prev;
+
+      const newEntry = {
+        book: bookObj,
+        bookId: bookObj.id,
+        title: bookObj.title || "Unknown",
+        mrp: bookObj.mrp,
+        overrideMrp: bookObj.mrp,
+        listedStock: 0,
+        actualSent: 0,
+        soldStock: 0,
+        returnedStock: 0,
+        suggestedCopies: 10,
+        manualDailySales: { _meta: { suggestedCopies: 10 } }
+      };
+
+      author.books = [...(author.books || []), newEntry];
+      next[aIdx] = author;
+      return next;
+    });
+    setBookToAddId("");
+  };
+
+  const handleRemoveBookFromAuthor = (authorId: string, bookIdx: number) => {
+    const currentAuthor = authors.find(a => a.authorId === authorId);
+    const targetBook = currentAuthor?.books?.[bookIdx];
+    const bookTitle = targetBook?.title || targetBook?.book?.title || "this title";
+    if ((targetBook?.soldStock || 0) > 0) {
+      if (!confirm(`"${bookTitle}" has ${targetBook.soldStock} sold copies recorded. Remove it from this event anyway?`)) {
+        return;
+      }
+    }
+
+    setAuthors(prev => {
+      const next = [...prev];
+      const aIdx = next.findIndex(a => a.authorId === authorId);
+      if (aIdx === -1) return prev;
+      const author = { ...next[aIdx] };
+      author.books = (author.books || []).filter((_: any, i: number) => i !== bookIdx);
+      next[aIdx] = author;
+      return next;
+    });
+  };
+
   const saveAuthorData = async (authorId: string) => {
     setIsSaving(true);
     try {
@@ -332,6 +408,7 @@ export default function EventExcelManager({
       const payload = {
         eventId: eventBreakdown.id,
         authorId: authorId,
+        syncBooks: true,
         books: author.books.map((b: any) => {
           const actualCopies = b.actualSent !== undefined ? b.actualSent : (b.listedStock || 0);
           return {
@@ -342,7 +419,7 @@ export default function EventExcelManager({
           };
         }),
         optInStatus: author.optInStatus || "Pending",
-        amountPaid: author.amountPaid || null,
+        amountPaid: author.amountPaid !== undefined && author.amountPaid !== "" ? author.amountPaid : null,
         manualTotalSold: null,
         manualTotalRevenue: null
       };
@@ -352,11 +429,12 @@ export default function EventExcelManager({
       });
       
       setEditingAuthorId(null);
-      alert("Author data saved successfully");
+      setBookToAddId("");
+      toast.success("Author data saved successfully");
       onRefresh();
     } catch (err) {
       console.error(err);
-      alert("Failed to save author data");
+      toast.error("Failed to save author data");
     } finally {
       setIsSaving(false);
     }
@@ -435,6 +513,10 @@ export default function EventExcelManager({
 
   const openUploadModal = (author: any) => {
     const paymentInfo = getAuthorPaymentInfo(author);
+    const defaultFee =
+      eventBreakdown?.feeType === "Per Title"
+        ? (eventBreakdown?.registrationFee || 0) * (author.books?.length || 1)
+        : (eventBreakdown?.registrationFee || 0);
     setUploadModalAuthor(author);
     setUploadFile(null);
     setUploadTxnId(author.transactionId || `ADMIN-${Date.now().toString().slice(-6)}`);
@@ -443,7 +525,7 @@ export default function EventExcelManager({
         ? author.amountPaid.toString()
         : paymentInfo.amountPaid > 0
         ? paymentInfo.amountPaid.toString()
-        : (eventBreakdown?.registrationFee || 0).toString()
+        : defaultFee.toString()
     );
     setUploadAutoConfirm(true);
   };
@@ -487,6 +569,7 @@ export default function EventExcelManager({
         const payload = {
           eventId: eventBreakdown.id,
           authorId: author.authorId,
+          syncBooks: true,
           books: author.books.map((b: any) => {
             const actualCopies = b.actualSent !== undefined ? b.actualSent : (b.listedStock || 0);
             return {
@@ -841,11 +924,41 @@ export default function EventExcelManager({
                 const isExempt = paymentInfo.isExempt;
                 
                 if (!author.books || author.books.length === 0) {
+                  const candidateBooks = isEditing ? getAuthorCandidateBooks(author) : [];
                   return (
                     <tr key={author.authorId} className="hover:bg-gray-50 transition-all bg-gray-100/50">
                       <td className="border-[1.5px] border-black text-black font-bold text-center p-1">{aIdx + 1}</td>
-                      <td className="border-[1.5px] border-black text-gray-400 italic p-1 px-2 text-center">
-                        No books listed
+                      <td className="border-[1.5px] border-black text-gray-500 p-1 px-2 text-center">
+                        {isEditing ? (
+                          candidateBooks.length > 0 ? (
+                            <div className="flex items-center gap-1">
+                              <select
+                                className="border border-gray-400 rounded px-1.5 py-1 text-[11px] text-black bg-white max-w-[160px]"
+                                value={bookToAddId}
+                                onChange={(e) => setBookToAddId(e.target.value)}
+                              >
+                                <option value="">+ Add book title...</option>
+                                {candidateBooks.map((cb: any) => (
+                                  <option key={cb.id} value={cb.id}>
+                                    {cb.title} (₹{cb.mrp ?? 0})
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                disabled={!bookToAddId}
+                                onClick={() => handleAddBookToAuthor(author.authorId, bookToAddId)}
+                                className="bg-indigo-600 text-white px-2 py-1 rounded text-[10px] font-bold hover:bg-indigo-700 disabled:opacity-40"
+                              >
+                                Add
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="italic text-[11px] text-gray-400">No more titles available</span>
+                          )
+                        ) : (
+                          <span className="italic text-gray-400">No books listed</span>
+                        )}
                       </td>
                       <td className="border-[1.5px] border-black bg-green-400 text-black font-bold text-center p-1">
                           {isEditing ? (
@@ -923,7 +1036,10 @@ export default function EventExcelManager({
                           ) : (
                             <div className="flex flex-col gap-1 w-full">
                               <button 
-                                onClick={() => setEditingAuthorId(author.authorId)}
+                                onClick={() => {
+                                  setEditingAuthorId(author.authorId);
+                                  setBookToAddId("");
+                                }}
                                 className="bg-indigo-600 text-white flex items-center justify-center gap-1 py-1.5 px-3 rounded shadow text-[10px] font-bold hover:bg-indigo-700 w-full"
                               >
                                 <Edit className="w-3 h-3" /> Edit
@@ -1007,45 +1123,77 @@ export default function EventExcelManager({
                   );
                 }
 
-                return author.books.map((book: any, bIdx: number) => {
-                  const mrp = parseFloat(book.overrideMrp) || parseFloat(book.mrp) || parseFloat(book.book?.mrp) || 0;
-                  const isFirstBook = bIdx === 0;
-                  const rowSpan = author.books.length;
+                const candidateBooks = isEditing ? getAuthorCandidateBooks(author) : [];
+                const rowSpan = author.books.length + (isEditing ? 1 : 0);
+                const expectedPerTitleFee =
+                  eventBreakdown?.feeType === "Per Title" && (eventBreakdown?.registrationFee || 0) > 0
+                    ? (eventBreakdown.registrationFee || 0) * author.books.length
+                    : null;
 
-                  return (
-                    <tr key={`${author.authorId}-${bIdx}`} className="hover:brightness-95 transition-all">
-                      {isFirstBook && (
-                        <td rowSpan={rowSpan} className="border-[1.5px] border-black bg-red-600 text-white font-bold text-center p-1">
-                          {aIdx + 1}
-                        </td>
-                      )}
-                      
-                      <td className="border-[1.5px] border-black bg-[#ffcccc] text-black font-bold p-1 px-2 truncate max-w-[200px] text-left" title={book.title || book.book?.title}>
-                        {book.title || book.book?.title || "Unknown"}
-                      </td>
-                      
-                      {isFirstBook && (
-                        <td rowSpan={rowSpan} className="border-[1.5px] border-black bg-green-400 text-black font-bold text-center p-1">
-                          {isEditing ? (
-                            <input
-                              type="number"
-                              className="w-full h-full p-1 bg-transparent border-none text-center outline-none font-bold text-black"
-                              value={author.amountPaid !== null && author.amountPaid !== undefined ? author.amountPaid : (isExempt ? 0 : (paymentInfo.isVerified ? paymentInfo.amountPaid : ""))}
-                              onChange={(e) => handleAmountPaidChange(author.authorId, e.target.value)}
-                              placeholder="0"
-                            />
-                          ) : (
-                            <div className="flex flex-col items-center justify-center">
-                              <span>{paymentInfo.displayStr}</span>
-                              {isExempt && (
-                                <span className="text-[8px] font-bold text-purple-800 uppercase tracking-wider block">
-                                  (Waived)
-                                </span>
+                return (
+                  <React.Fragment key={author.authorId}>
+                    {author.books.map((book: any, bIdx: number) => {
+                      const mrp = parseFloat(book.overrideMrp) || parseFloat(book.mrp) || parseFloat(book.book?.mrp) || 0;
+                      const isFirstBook = bIdx === 0;
+
+                      return (
+                        <tr key={`${author.authorId}-${book.bookId || bIdx}`} className="hover:brightness-95 transition-all">
+                          {isFirstBook && (
+                            <td rowSpan={rowSpan} className="border-[1.5px] border-black bg-red-600 text-white font-bold text-center p-1">
+                              {aIdx + 1}
+                            </td>
+                          )}
+                          
+                          <td className="border-[1.5px] border-black bg-[#ffcccc] text-black font-bold p-1 px-2 max-w-[230px] text-left" title={book.title || book.book?.title}>
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="truncate">{book.title || book.book?.title || "Unknown"}</span>
+                              {isEditing && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveBookFromAuthor(author.authorId, bIdx)}
+                                  className="shrink-0 p-1 rounded bg-red-600 hover:bg-red-700 text-white transition-colors"
+                                  title="Remove book title from this event"
+                                >
+                                  <Trash size={11} />
+                                </button>
                               )}
                             </div>
+                          </td>
+                          
+                          {isFirstBook && (
+                            <td rowSpan={rowSpan} className="border-[1.5px] border-black bg-green-400 text-black font-bold text-center p-1">
+                              {isEditing ? (
+                                <div className="flex flex-col items-center gap-1">
+                                  <input
+                                    type="number"
+                                    className="w-full h-full p-1 bg-white/80 rounded border border-black/30 text-center outline-none font-bold text-black"
+                                    value={author.amountPaid !== null && author.amountPaid !== undefined ? author.amountPaid : (isExempt ? 0 : (paymentInfo.isVerified ? paymentInfo.amountPaid : ""))}
+                                    onChange={(e) => handleAmountPaidChange(author.authorId, e.target.value)}
+                                    placeholder="0"
+                                  />
+                                  {!isExempt && expectedPerTitleFee !== null && Number(author.amountPaid) !== expectedPerTitleFee && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleAmountPaidChange(author.authorId, String(expectedPerTitleFee))}
+                                      className="text-[9px] bg-black text-white px-1.5 py-0.5 rounded hover:bg-gray-800 whitespace-nowrap"
+                                      title={`Set fee to ${author.books.length} title(s) × ₹${eventBreakdown.registrationFee}`}
+                                    >
+                                      Set ₹{expectedPerTitleFee}
+                                    </button>
+                                  )}
+                                </div>
+                              ) : (
+                                <div className="flex flex-col items-center justify-center">
+                                  <span>{paymentInfo.displayStr}</span>
+                                  {isExempt && (
+                                    <span className="text-[8px] font-bold text-purple-800 uppercase tracking-wider block">
+                                      (Waived)
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </td>
                           )}
-                        </td>
-                      )}
                       
                       <td className={`border-[1.5px] border-black p-0 ${isEditing ? 'bg-white' : 'bg-[#ffddaa]'} text-black font-mono font-bold`}>
                         {isEditing ? (
@@ -1168,7 +1316,10 @@ export default function EventExcelManager({
                           ) : (
                             <div className="flex flex-col gap-1 w-full">
                               <button 
-                                onClick={() => setEditingAuthorId(author.authorId)}
+                                onClick={() => {
+                                  setEditingAuthorId(author.authorId);
+                                  setBookToAddId("");
+                                }}
                                 className="bg-indigo-600 text-white flex items-center justify-center gap-1 py-1.5 px-3 rounded shadow text-[10px] font-bold hover:bg-indigo-700 w-full"
                               >
                                 <Edit className="w-3 h-3" /> Edit
@@ -1245,7 +1396,45 @@ export default function EventExcelManager({
                       )}
                     </tr>
                     );
-                  });
+                  })}
+                  {isEditing && (
+                    <tr key={`${author.authorId}-add-book`} className="bg-indigo-50/70">
+                      <td className="border-[1.5px] border-black p-1.5 bg-[#ffe5e5]">
+                        {candidateBooks.length > 0 ? (
+                          <div className="flex items-center gap-1.5">
+                            <select
+                              className="border border-gray-400 rounded px-1.5 py-1 text-[11px] text-black bg-white flex-1 min-w-[130px] max-w-[175px]"
+                              value={bookToAddId}
+                              onChange={(e) => setBookToAddId(e.target.value)}
+                            >
+                              <option value="">+ Add book title...</option>
+                              {candidateBooks.map((cb: any) => (
+                                <option key={cb.id} value={cb.id}>
+                                  {cb.title} (₹{cb.mrp ?? 0})
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              disabled={!bookToAddId}
+                              onClick={() => handleAddBookToAuthor(author.authorId, bookToAddId)}
+                              className="bg-indigo-600 text-white px-2 py-1 rounded text-[10px] font-bold hover:bg-indigo-700 disabled:opacity-40 shrink-0"
+                            >
+                              Add
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="text-[10px] italic text-gray-600 px-1">All author titles added</span>
+                        )}
+                      </td>
+                      <td className="border-[1.5px] border-black bg-[#ffddaa]/40 p-1"></td>
+                      <td colSpan={4 + dayColumns.length} className="border-[1.5px] border-black p-1.5 text-[10px] text-gray-600 italic text-left">
+                        Add or remove titles above, then click Save.
+                      </td>
+                    </tr>
+                  )}
+                  </React.Fragment>
+                );
                 })
               )}
               

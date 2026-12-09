@@ -5848,9 +5848,11 @@ router.post('/api/admin/events/registration', verifyToken, isAdmin, async (req, 
     }
 
     if (books && Array.isArray(books)) {
+      const keptBookIds = [];
       for (const b of books) {
         const targetBookId = parseInt(b.bookId || (b.book ? b.book.id : null) || b.id);
         if (!targetBookId || isNaN(targetBookId)) continue;
+        keptBookIds.push(targetBookId);
 
         const existingBook = await prisma.eventBook.findFirst({
           where: { eventId, authorId, bookId: targetBookId }
@@ -5887,8 +5889,24 @@ router.post('/api/admin/events/registration', verifyToken, isAdmin, async (req, 
           });
         }
       }
+
+      if (req.body.syncBooks === true) {
+        await prisma.eventBook.deleteMany({
+          where: {
+            eventId,
+            authorId,
+            ...(keptBookIds.length > 0 ? { bookId: { notIn: keptBookIds } } : {})
+          }
+        });
+      }
     }
 
+    const authorRecord = await prisma.author.findUnique({ where: { id: authorId }, select: { email: true } });
+    if (authorRecord?.email) {
+      invalidateCache(`author:dashboard:${authorRecord.email}`);
+      invalidateCache(`author:events:${authorRecord.email}`);
+    }
+    invalidateCache('author:group-analytics');
     invalidateCache('admin:dashboard-stats');
     res.json({ success: true });
   } catch (error) {
