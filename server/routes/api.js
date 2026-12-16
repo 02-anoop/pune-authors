@@ -971,17 +971,13 @@ router.put('/api/author/edit-profile-full', verifyToken, upload.any(), async (re
       }
     }
 
-    if (typeof sendNotificationEmail === 'function' && typeof emailWrap === 'function') {
-      const { getAdminEmails } = require('../utils/email');
-      if (typeof getAdminEmails === 'function') {
-        const adminContent = `
-          <p>Author <strong>${author.name || name}</strong> (${author.email}) has submitted full profile edits.</p>
-          <p>The profile and books are now pending admin review.</p>
-          <p>Please log in to the admin dashboard to review the changes.</p>
-        `;
-        sendNotificationEmail(getAdminEmails(), `Author Profile Edits Pending Review: ${author.name || name}`, emailWrap("Profile Edits Submitted", adminContent));
-      }
-    }
+    notifyAdminsEmail(
+      `Author Profile Edits Pending Review: ${author.name || name}`,
+      "Profile Edits Submitted",
+      `<p>Author <strong>${author.name || name}</strong> (${author.email}) has submitted full profile edits.</p>
+       <p>The profile and books are now pending admin review.</p>
+       <p>Please log in to the admin dashboard to review the changes.</p>`
+    );
 
     invalidateAuthorAndAdminCaches(author.email, true);
     res.json({ success: true });
@@ -1061,16 +1057,12 @@ router.post('/api/author/rejoin', verifyToken, async (req, res) => {
     });
 
     // Notify admin team that this author wants to rejoin
-    if (typeof sendNotificationEmail === 'function' && typeof emailWrap === 'function') {
-      const { getAdminEmails } = require('./utils/email');
-      if (typeof getAdminEmails === 'function') {
-        sendNotificationEmail(
-          getAdminEmails(),
-          `Author Rejoin Request: ${author.name}`,
-          emailWrap('Author Rejoin Request', `<p>Author <strong>${author.name}</strong> (${author.email}) has requested to rejoin the platform. Their profile status is now <strong>Pending</strong> and awaiting your review.</p><p>Please log in to the admin dashboard to approve or reject their request.</p>`)
-        ).catch(e => console.error('Failed to send rejoin admin email:', e));
-      }
-    }
+    notifyAdminsEmail(
+      `Author Rejoin Request: ${author.name}`,
+      'Author Rejoin Request',
+      `<p>Author <strong>${author.name}</strong> (${author.email}) has requested to rejoin the platform. Their profile status is now <strong>Pending</strong> and awaiting your review.</p><p>Please log in to the admin dashboard to approve or reject their request.</p>`
+    );
+    invalidateAuthorAndAdminCaches(author.email);
 
     res.json({ success: true });
   } catch (err) {
@@ -1225,15 +1217,13 @@ router.put('/api/author/reapply-full', verifyToken, upload.any(), async (req, re
       `;
       sendNotificationEmail(author.email, "Reapplication Received – PAA", emailWrap("Reapplication Received", emailContent));
 
-      const { getAdminEmails } = require('../utils/email');
-      if (typeof getAdminEmails === 'function') {
-        const adminContent = `
-          <p>Author <strong>${author.name || name}</strong> (${author.email}) has re-applied after a previous rejection.</p>
-          <p>Their profile and books are now pending admin review.</p>
-          <p>Please log in to the admin dashboard to review their re-application.</p>
-        `;
-        sendNotificationEmail(getAdminEmails(), `Author Re-application Pending Review: ${author.name || name}`, emailWrap("Author Re-application", adminContent));
-      }
+      notifyAdminsEmail(
+        `Author Re-application Pending Review: ${author.name || name}`,
+        "Author Re-application",
+        `<p>Author <strong>${author.name || name}</strong> (${author.email}) has re-applied after a previous rejection.</p>
+         <p>Their profile and books are now pending admin review.</p>
+         <p>Please log in to the admin dashboard to review their re-application.</p>`
+      );
     }
 
     invalidateCache(`author:dashboard:${req.user.email}`);
@@ -3093,6 +3083,16 @@ router.post('/api/author/reapply', verifyToken, async (req, res) => {
       where: { email: req.user.email },
       data: updateData
     });
+
+    notifyAdminsEmail(
+      `Author Re-application Pending Review: ${author.name}`,
+      'Author Re-application',
+      `<p>Author <strong>${author.name}</strong> (${author.email}) has updated their application details.</p>
+       <p>Their profile is now <strong>Pending</strong> admin review.</p>
+       <p>Please log in to the admin dashboard to review and approve the changes.</p>`
+    );
+
+    invalidateAuthorAndAdminCaches(req.user.email);
     res.json(author);
   } catch (err) {
     console.error(err);
@@ -3516,25 +3516,18 @@ router.put('/api/author/profile/bio', verifyToken, upload.single('photo'), async
     invalidateCache(`authorData_${req.user.email}`);
     invalidateCache('adminAuthors');
 
-    if (editedFields.length > 0 && typeof sendNotificationEmail === 'function' && typeof emailWrap === 'function') {
-      try {
-        const fieldsList = editedFields
-          .map(f => f.replace(/([A-Z])/g, ' $1').replace(/^./, str => str.toUpperCase()))
-          .join(', ');
-        const adminContent = `
-          <p>Author <strong>${updated.name || author.name}</strong> (${author.email}) has updated their profile details.</p>
-          <p><strong>Updated Fields:</strong> ${fieldsList}</p>
-          <p>The profile is now marked as <strong>Edited</strong> and requires admin review.</p>
-          <p>Please log in to the admin portal to review and approve the changes.</p>
-        `;
-        sendNotificationEmail(
-          getAdminEmails(),
-          `Author Profile Edits Pending Review: ${updated.name || author.name}`,
-          emailWrap("Profile Edits Submitted", adminContent)
-        );
-      } catch (emailErr) {
-        console.error('Failed to send admin notification for profile edit:', emailErr);
-      }
+    if (editedFields.length > 0) {
+      const fieldsList = editedFields
+        .map(f => f.replace(/([A-Z])/g, ' $1').replace(/^./, str => str.toUpperCase()))
+        .join(', ');
+      notifyAdminsEmail(
+        `Author Profile Edits Pending Review: ${updated.name || author.name}`,
+        "Profile Edits Submitted",
+        `<p>Author <strong>${updated.name || author.name}</strong> (${author.email}) has updated their profile details.</p>
+         <p><strong>Updated Fields:</strong> ${fieldsList}</p>
+         <p>The profile is now marked as <strong>Edited</strong> and requires admin review.</p>
+         <p>Please log in to the admin portal to review and approve the changes.</p>`
+      );
     }
 
     res.json(updated);
@@ -3600,7 +3593,16 @@ router.put('/api/author/books/:id', verifyToken, async (req, res) => {
       }
     });
     deleteCatalogueCache();
-    invalidateCache(`author:dashboard:${req.user.email}`);
+    invalidateAuthorAndAdminCaches(req.user.email, true);
+
+    notifyAdminsEmail(
+      `Book Edits Pending Review: ${updated.title} (${author.name})`,
+      "Book Edits Submitted",
+      `<p>Author <strong>${author.name}</strong> (${author.email}) has updated book details for <strong>${updated.title}</strong>.</p>
+       <p>The book is now marked as <strong>Pending</strong> and requires admin review.</p>
+       <p>Please log in to the admin dashboard to review and approve the changes.</p>`
+    );
+
     res.json(updated);
   } catch (err) {
     console.error(err);
@@ -3637,7 +3639,17 @@ router.put('/api/author/books/:id/cover', verifyToken, upload.single('cover'), a
       }
     });
     deleteCatalogueCache();
-    invalidateCache(`author:dashboard:${req.user.email}`);
+    invalidateAuthorAndAdminCaches(req.user.email, true);
+
+    if (book.status !== 'Pending') {
+      notifyAdminsEmail(
+        `Book Cover Updated: ${book.title} (${author.name})`,
+        "Book Cover Updated",
+        `<p>Author <strong>${author.name}</strong> (${author.email}) has updated the front cover image for <strong>${book.title}</strong>.</p>
+         <p>Please review the updated cover in the admin dashboard.</p>`
+      );
+    }
+
     res.json(updated);
   } catch (err) {
     console.error(err);
