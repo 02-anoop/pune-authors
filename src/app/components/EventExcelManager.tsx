@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import axios from "axios";
 import { CheckCircle, XCircle, Edit, Save, X, Trash, Bell, UploadCloud, Image as ImageIcon } from "lucide-react";
 import { toast } from "sonner";
@@ -35,6 +35,7 @@ export default function EventExcelManager({
   const [isSavingGlobals, setIsSavingGlobals] = useState(false);
   // Per-author in-flight tracking: Set of "authorId:action" strings
   const [loadingActions, setLoadingActions] = useState<Set<string>>(new Set());
+  const clearedAuthorIdsRef = useRef<Set<number>>(new Set());
 
   // Admin Upload Payment Proof Modal State
   const [uploadModalAuthor, setUploadModalAuthor] = useState<any | null>(null);
@@ -167,6 +168,10 @@ export default function EventExcelManager({
   }
 
   useEffect(() => {
+    clearedAuthorIdsRef.current.clear();
+  }, [eventBreakdown?.id]);
+
+  useEffect(() => {
     // Do not wipe unsaved inline edits/deletions while Admin is actively editing an author row
     if (editingAuthorId !== null) return;
     // Process registrations into a mutable state, filtering out those who declined
@@ -175,22 +180,25 @@ export default function EventExcelManager({
       .map((reg: any) => {
         let books = reg.books && reg.books.length > 0 ? [...reg.books] : [];
       
-      // If no books are listed yet, populate from platform profile by default
-      if (books.length === 0 && platformAuthors) {
+      // If no books are listed yet (and admin hasn't explicitly cleared them), populate from platform profile by default
+      const isBooksCleared = Boolean(reg.manualDailySales?._booksCleared) || clearedAuthorIdsRef.current.has(Number(reg.authorId));
+      if (books.length === 0 && !isBooksCleared && platformAuthors) {
         const pAuthor = platformAuthors.find(a => a.id === reg.authorId);
         if (pAuthor && pAuthor.books && pAuthor.books.length > 0) {
-          books = pAuthor.books.map((b: any) => ({
-            book: b,
-            bookId: b.id,
-            title: b.title || "Unknown",
-            mrp: b.mrp,
-            overrideMrp: b.mrp,
-            listedStock: 0,
-            soldStock: 0,
-            actualSent: 0,
-            returnedStock: 0,
-            manualDailySales: {}
-          }));
+          books = pAuthor.books
+            .filter((b: any) => !b.isArchived)
+            .map((b: any) => ({
+              book: b,
+              bookId: b.id,
+              title: b.title || "Unknown",
+              mrp: b.mrp,
+              overrideMrp: b.mrp,
+              listedStock: 0,
+              soldStock: 0,
+              actualSent: 0,
+              returnedStock: 0,
+              manualDailySales: {}
+            }));
         }
       } else {
         // Deep copy manualDailySales to allow editing for existing books
@@ -407,11 +415,34 @@ export default function EventExcelManager({
       const author = authors.find(a => a.authorId === authorId);
       if (!author) return;
 
+      let booksToSave = [...(author.books || [])];
+      if (bookToAddId) {
+        const pendingId = parseInt(bookToAddId);
+        const pendingBook = !isNaN(pendingId)
+          ? getAuthorCandidateBooks(author).find((b: any) => Number(b.id) === pendingId)
+          : null;
+        if (pendingBook) {
+          booksToSave.push({
+            book: pendingBook,
+            bookId: pendingBook.id,
+            title: pendingBook.title || "Unknown",
+            mrp: pendingBook.mrp,
+            overrideMrp: pendingBook.mrp,
+            listedStock: 0,
+            actualSent: 0,
+            soldStock: 0,
+            returnedStock: 0,
+            suggestedCopies: 10,
+            manualDailySales: { _meta: { suggestedCopies: 10 } }
+          });
+        }
+      }
+
       const payload = {
         eventId: eventBreakdown.id,
         authorId: authorId,
         syncBooks: true,
-        books: author.books.map((b: any) => {
+        books: booksToSave.map((b: any) => {
           const actualCopies = b.actualSent !== undefined ? b.actualSent : (b.listedStock || 0);
           return {
             ...b,
@@ -429,6 +460,12 @@ export default function EventExcelManager({
       await axios.post(`${API}/api/admin/events/registration`, payload, {
         headers: { Authorization: `Bearer ${localStorage.getItem("token")}` }
       });
+
+      if (booksToSave.length === 0) {
+        clearedAuthorIdsRef.current.add(Number(authorId));
+      } else {
+        clearedAuthorIdsRef.current.delete(Number(authorId));
+      }
 
       await Promise.resolve(onRefresh());
       setEditingAuthorId(null);
@@ -567,34 +604,48 @@ export default function EventExcelManager({
   const saveAllAuthorsData = async () => {
     setIsSaving(true);
     try {
-      await Promise.all(authors.map(author => {
-        const payload = {
-          eventId: eventBreakdown.id,
-          authorId: author.authorId,
-          syncBooks: true,
-          books: author.books.map((b: any) => {
-            const actualCopies = b.actualSent !== undefined ? b.actualSent : (b.listedStock || 0);
-            return {
-              ...b,
-              listedStock: actualCopies,
-              actualSent: actualCopies,
-              returnedStock: Math.max(0, actualCopies - (b.soldStock || 0))
+      const token = localStorage.getItem("token");
+      const batchSize = 5;
+      for (let i = 0; i < authors.length; i += batchSize) {
+        const batch = authors.slice(i, i + batchSize);
+        await Promise.all(
+          batch.map((author) => {
+            const payload = {
+              eventId: eventBreakdown.id,
+              authorId: author.authorId,
+              syncBooks: true,
+              books: author.books.map((b: any) => {
+                const actualCopies = b.actualSent !== undefined ? b.actualSent : (b.listedStock || 0);
+                return {
+                  ...b,
+                  listedStock: actualCopies,
+                  actualSent: actualCopies,
+                  returnedStock: Math.max(0, actualCopies - (b.soldStock || 0))
+                };
+              }),
+              optInStatus: author.optInStatus || "Pending",
+              amountPaid: author.amountPaid !== undefined && author.amountPaid !== "" ? author.amountPaid : null,
+              manualTotalSold: null,
+              manualTotalRevenue: null
             };
-          }),
-          optInStatus: author.optInStatus || "Pending",
-          amountPaid: author.amountPaid !== undefined ? author.amountPaid : null,
-          manualTotalSold: null,
-          manualTotalRevenue: null
-        };
-        return axios.post(`${API}/api/admin/events/registration`, payload, {
-          headers: { Authorization: `Bearer ${localStorage.getItem("token")}` }
-        });
-      }));
-      alert("All changes saved successfully");
-      onRefresh();
+            if (author.books.length === 0) {
+              clearedAuthorIdsRef.current.add(Number(author.authorId));
+            } else {
+              clearedAuthorIdsRef.current.delete(Number(author.authorId));
+            }
+            return axios.post(`${API}/api/admin/events/registration`, payload, {
+              headers: { Authorization: `Bearer ${token}` }
+            });
+          })
+        );
+      }
+      await Promise.resolve(onRefresh());
+      setEditingAuthorId(null);
+      setBookToAddId("");
+      toast.success("All changes saved successfully");
     } catch (err) {
       console.error(err);
-      alert("Failed to save changes");
+      toast.error("Failed to save changes");
     } finally {
       setIsSaving(false);
     }

@@ -5819,6 +5819,22 @@ router.post('/api/admin/events/registration', verifyToken, isAdmin, async (req, 
       amountPaid !== undefined && amountPaid !== "" && amountPaid !== null ? parseFloat(amountPaid) : existingAuthor?.amountPaid ?? null
     );
 
+    let nextAuthorDailySales = existingAuthor?.manualDailySales;
+    const shouldUpdateClearMeta =
+      books && Array.isArray(books) && (req.body.syncBooks === true || books.length > 0);
+    if (shouldUpdateClearMeta) {
+      const baseMeta =
+        nextAuthorDailySales && typeof nextAuthorDailySales === 'object' && !Array.isArray(nextAuthorDailySales)
+          ? { ...nextAuthorDailySales }
+          : {};
+      if (books.length === 0) {
+        baseMeta._booksCleared = true;
+      } else {
+        delete baseMeta._booksCleared;
+      }
+      nextAuthorDailySales = Object.keys(baseMeta).length > 0 ? baseMeta : null;
+    }
+
     if (existingAuthor) {
       await prisma.eventAuthor.update({
         where: { id: existingAuthor.id },
@@ -5826,6 +5842,7 @@ router.post('/api/admin/events/registration', verifyToken, isAdmin, async (req, 
           optInStatus: optInStatus || undefined,
           manualTotalSold: manualTotalSold !== null ? manualTotalSold : undefined,
           manualTotalRevenue: manualTotalRevenue !== null ? manualTotalRevenue : undefined,
+          ...(shouldUpdateClearMeta ? { manualDailySales: nextAuthorDailySales } : {}),
           isFeeExempt,
           amountPaid: normalizedAmountPaid
         }
@@ -5839,6 +5856,7 @@ router.post('/api/admin/events/registration', verifyToken, isAdmin, async (req, 
           isFeeExempt,
           manualTotalSold: manualTotalSold !== null ? manualTotalSold : null,
           manualTotalRevenue: manualTotalRevenue !== null ? manualTotalRevenue : null,
+          ...(shouldUpdateClearMeta ? { manualDailySales: nextAuthorDailySales } : {}),
           amountPaid: normalizedAmountPaid
         }
       });
@@ -5867,15 +5885,27 @@ router.post('/api/admin/events/registration', verifyToken, isAdmin, async (req, 
           ? (parseInt(rawCopies) || 0)
           : (existingBook ? existingBook.listedStock : 0);
 
+        const parsedOverrideMrp =
+          b.overrideMrp !== undefined
+            ? (b.overrideMrp === "" || b.overrideMrp === null || isNaN(parseFloat(b.overrideMrp))
+                ? null
+                : parseFloat(b.overrideMrp))
+            : undefined;
+        const parsedReturned =
+          b.returnedStock !== undefined && b.returnedStock !== "" && b.returnedStock !== null && !isNaN(parseInt(b.returnedStock))
+            ? parseInt(b.returnedStock)
+            : undefined;
+
         if (existingBook) {
           await prisma.eventBook.update({
             where: { id: existingBook.id },
             data: {
+              isArchived: false,
               listedStock: resolvedListedStock,
               soldStock: b.soldStock !== undefined ? parseInt(b.soldStock) || 0 : existingBook.soldStock,
-              returnedStock: b.returnedStock !== undefined ? parseInt(b.returnedStock) : undefined,
+              returnedStock: parsedReturned,
               manualDailySales: b.manualDailySales !== undefined ? b.manualDailySales : existingBook.manualDailySales,
-              overrideMrp: b.overrideMrp !== undefined ? (b.overrideMrp === "" ? null : parseFloat(b.overrideMrp)) : existingBook.overrideMrp
+              overrideMrp: parsedOverrideMrp !== undefined ? parsedOverrideMrp : existingBook.overrideMrp
             }
           });
         } else {
@@ -5886,9 +5916,9 @@ router.post('/api/admin/events/registration', verifyToken, isAdmin, async (req, 
               bookId: targetBookId,
               listedStock: resolvedListedStock,
               soldStock: parseInt(b.soldStock) || 0,
-              returnedStock: b.returnedStock !== undefined ? parseInt(b.returnedStock) : 0,
+              returnedStock: parsedReturned ?? 0,
               manualDailySales: b.manualDailySales || {},
-              overrideMrp: b.overrideMrp !== undefined && b.overrideMrp !== "" ? parseFloat(b.overrideMrp) : null
+              overrideMrp: parsedOverrideMrp ?? null
             }
           });
         }
@@ -5980,7 +6010,7 @@ router.get('/api/admin/events/:id/registrations', verifyToken, isAdmin, async (r
     });
 
     const eventBooks = await prisma.eventBook.findMany({
-      where: { eventId },
+      where: { eventId, isArchived: false },
       include: { book: true }
     });
 
@@ -6507,7 +6537,7 @@ router.get('/api/author/events', verifyToken, async (req, res) => {
 
     const books = await prisma.book.findMany({ where: { authorId: author.id, status: 'Approved' } });
     const listedBooks = await prisma.eventBook.findMany({
-      where: { authorId: author.id },
+      where: { authorId: author.id, isArchived: false },
       include: { book: true }
     });
 
@@ -6618,7 +6648,7 @@ router.get('/api/author/book-performance', verifyToken, async (req, res) => {
     });
 
     const listedBooks = await prisma.eventBook.findMany({
-      where: { authorId: author.id },
+      where: { authorId: author.id, isArchived: false },
       include: { book: true }
     });
 
@@ -7281,7 +7311,7 @@ router.get('/api/events/:eventId/catalogue', async (req, res) => {
     });
 
     const listedBooks = await prisma.eventBook.findMany({
-      where: { eventId },
+      where: { eventId, isArchived: false },
       include: {
         book: true,
         author: { select: { name: true, bio: true, photoUrl: true } }
@@ -7571,6 +7601,13 @@ router.post('/api/admin/events/:eventId/author/:authorId/publish', async (req, r
 
         const existingEb = await tx.eventBook.findFirst({ where: { eventId, authorId, bookId: bId } });
 
+        if (!b.isSelected) {
+          if (existingEb) {
+            await tx.eventBook.delete({ where: { id: existingEb.id } });
+          }
+          continue;
+        }
+
         // Protect POS sales: Admin manual save should never blindly wipe out real POS transactions
         const actualSold = Math.max(existingEb ? existingEb.soldStock : 0, sold);
         let returned = existingEb ? existingEb.returnedStock : 0;
@@ -7685,9 +7722,9 @@ router.get('/api/admin/events', verifyToken, isAdmin, async (req, res) => {
     const events = await prisma.event.findMany({
       orderBy: { createdAt: 'desc' },
       include: {
-        _count: { select: { eventAuthors: { where: { optInStatus: { not: 'Pending' } } }, eventBooks: true } },
+        _count: { select: { eventAuthors: { where: { optInStatus: { not: 'Pending' } } }, eventBooks: { where: { isArchived: false } } } },
         eventAuthors: { select: { optInStatus: true } },
-        eventBooks: { select: { listedStock: true, soldStock: true, book: { select: { mrp: true } } } },
+        eventBooks: { where: { isArchived: false }, select: { listedStock: true, soldStock: true, book: { select: { mrp: true } } } },
         posOrders: {
           where: { paymentStatus: 'CONFIRMED' },
           include: { items: { select: { quantity: true, price: true } } }
@@ -7811,7 +7848,7 @@ router.get('/api/admin/events/:id/report', verifyToken, isAdmin, async (req, res
     if (!event) return res.status(404).json({ error: 'Event not found' });
 
     const eventBooks = await prisma.eventBook.findMany({
-      where: { eventId, listedStock: { gt: 0 } },
+      where: { eventId, isArchived: false, listedStock: { gt: 0 } },
       include: { author: true, book: true }
     });
 
@@ -8883,7 +8920,7 @@ router.get('/api/pos/events/:eventId/pos-inventory', optionalVerifyToken, async 
     if (!event) return res.status(404).json({ error: 'Event not found' });
 
     const eventBooks = await prisma.eventBook.findMany({
-      where: { eventId },
+      where: { eventId, isArchived: false },
       include: { book: { include: { author: true } } }
     });
 
