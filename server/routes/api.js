@@ -5272,7 +5272,7 @@ router.put('/api/order-items/:id/reject', verifyToken, async (req, res) => {
       return res.status(400).json({ error: 'Order is no longer pending verification.' });
     }
 
-    if (req.user.role !== 'Admin') {
+    if ((req.user.role || '').toUpperCase() !== 'ADMIN') {
       const author = await prisma.author.findUnique({ where: { email: req.user.email } });
       if (!author || existing.book.authorId !== author.id) {
         return res.status(403).json({ error: 'Not authorized to reject this order' });
@@ -5313,7 +5313,7 @@ router.put('/api/order-items/:id/accept', verifyToken, async (req, res) => {
       return res.status(400).json({ error: 'Order is not pending verification.' });
     }
 
-    if (req.user.role !== 'Admin') {
+    if ((req.user.role || '').toUpperCase() !== 'ADMIN') {
       const author = await prisma.author.findUnique({ where: { email: req.user.email } });
       if (!author || existing.book.authorId !== author.id) {
         return res.status(403).json({ error: 'Not authorized to accept this order' });
@@ -5358,7 +5358,7 @@ router.put('/api/order-items/:id/dispatch', verifyToken, async (req, res) => {
       return res.status(400).json({ error: 'Order must be accepted before dispatch.' });
     }
 
-    if (req.user.role !== 'Admin') {
+    if ((req.user.role || '').toUpperCase() !== 'ADMIN') {
       const author = await prisma.author.findUnique({ where: { email: req.user.email } });
       if (!author || existing.book.authorId !== author.id) {
         return res.status(403).json({ error: 'Not authorized to dispatch this order' });
@@ -8889,7 +8889,7 @@ router.get('/api/pos/events/:eventId/pos-inventory', optionalVerifyToken, async 
 
     let author = null;
     let filteredEventBooks = eventBooks;
-    if (req.user && req.user.role !== 'Admin') {
+    if (req.user && (req.user.role || '').toUpperCase() !== 'ADMIN') {
       author = await prisma.author.findUnique({ where: { email: req.user.email } });
       if (author) {
         filteredEventBooks = eventBooks.filter(eb => eb.book.authorId === author.id);
@@ -8907,7 +8907,7 @@ router.get('/api/pos/events/:eventId/pos-sales-summary', optionalVerifyToken, as
   try {
     const eventId = parseInt(req.params.eventId);
     let authorIdFilter;
-    if (req.user && req.user.role !== 'Admin') {
+    if (req.user && (req.user.role || '').toUpperCase() !== 'ADMIN') {
       const author = await prisma.author.findUnique({ where: { email: req.user.email } });
       if (author) {
         authorIdFilter = author.id;
@@ -10581,9 +10581,9 @@ router.put('/api/author/invitations/:id/respond', verifyToken, async (req, res) 
 // Admin: Global POS Checkout
 router.post('/api/admin/pos/checkout', verifyToken, async (req, res) => {
   try {
-    if (req.user.role !== 'Admin') return res.status(403).json({ error: 'Forbidden' });
+    if ((req.user.role || '').toUpperCase() !== 'ADMIN') return res.status(403).json({ error: 'Forbidden' });
     
-    const { cart, paymentMethod, eventId } = req.body;
+    const { cart, paymentMethod, paymentMethods, eventId } = req.body;
     if (!cart || cart.length === 0) return res.status(400).json({ error: 'No items in cart' });
     if (!eventId) return res.status(400).json({ error: 'Event ID is required' });
     
@@ -10629,13 +10629,24 @@ router.post('/api/admin/pos/checkout', verifyToken, async (req, res) => {
           }
         }
 
+        const allowedMethods = ['UPI', 'Cash', 'Card'];
+        const overrideMethod =
+          paymentMethods && typeof paymentMethods === 'object'
+            ? paymentMethods[authorId] || paymentMethods[String(authorId)]
+            : null;
+        const resolvedMethod = allowedMethods.includes(overrideMethod)
+          ? overrideMethod
+          : allowedMethods.includes(paymentMethod)
+            ? paymentMethod
+            : 'UPI';
+
         const totalAmount = items.reduce((sum, item) => sum + (item.quantity * item.price), 0);
         await tx.posOrder.create({
           data: {
             authorId,
             eventId: targetEventId,
             totalAmount,
-            paymentMethod: paymentMethod || 'UPI',
+            paymentMethod: resolvedMethod,
             paymentStatus: 'CONFIRMED',
             saleSource: 'ADMIN_POS',
             items: {
@@ -10645,6 +10656,22 @@ router.post('/api/admin/pos/checkout', verifyToken, async (req, res) => {
         });
       }
     });
+
+    const affectedAuthorIds = Object.keys(authorCarts).map(id => parseInt(id)).filter(id => !isNaN(id));
+    if (affectedAuthorIds.length > 0) {
+      const affectedAuthors = await prisma.author.findMany({
+        where: { id: { in: affectedAuthorIds } },
+        select: { email: true }
+      });
+      affectedAuthors.forEach(a => {
+        if (a.email) {
+          invalidateCache(`author:dashboard:${a.email}`);
+          invalidateCache(`author:events:${a.email}`);
+        }
+      });
+    }
+    invalidateCache('admin:dashboard-stats');
+    invalidateCache('author:group-analytics');
 
     res.json({ success: true, message: 'Global checkout successful' });
   } catch (err) {

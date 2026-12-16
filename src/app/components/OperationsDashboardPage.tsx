@@ -80,6 +80,7 @@ import {
   Truck,
   PackageCheck,
   Archive,
+  QrCode,
 } from "lucide-react";
 import {
   AreaChart,
@@ -120,17 +121,18 @@ axios.interceptors.request.use((config) => {
   return config;
 });
 
-// Automatically handle 401 errors
+// Automatically handle 401/Admin-access 403 errors while on /operations
 axios.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (
-      error.response &&
-      (error.response.status === 401 || error.response.status === 403)
-    ) {
-      localStorage.removeItem("token");
-      localStorage.removeItem("userRole");
-      window.location.href = "/login";
+    if (error.response && window.location.pathname.startsWith("/operations")) {
+      const status = error.response.status;
+      const errMsg = (error.response.data?.error || "").toLowerCase();
+      if (status === 401 || (status === 403 && errMsg.includes("admin access required"))) {
+        localStorage.removeItem("token");
+        localStorage.removeItem("userRole");
+        window.location.href = "/login";
+      }
     }
     return Promise.reject(error);
   },
@@ -1011,6 +1013,11 @@ export function OperationsDashboardPage() {
   const [isCheckingOutPos, setIsCheckingOutPos] = useState(false);
   const [posPaymentMethod, setPosPaymentMethod] = useState("UPI");
   const [posMobileTab, setPosMobileTab] = useState<"catalog" | "cart">("catalog");
+  const [posQrAuthorKey, setPosQrAuthorKey] = useState<string>("");
+  const [posPaidAuthorAmounts, setPosPaidAuthorAmounts] = useState<Record<string, number>>({});
+  const [posAuthorPaymentOverrides, setPosAuthorPaymentOverrides] = useState<Record<string, string>>({});
+  const [posBrokenQrUrls, setPosBrokenQrUrls] = useState<Record<string, boolean>>({});
+  const [zoomedPosQr, setZoomedPosQr] = useState<{ authorName: string; amount: number; qrUrl: string } | null>(null);
 
   useEffect(() => {
     if (sidebarOpen) {
@@ -1129,6 +1136,78 @@ export function OperationsDashboardPage() {
   const [ordersPage, setOrdersPage] = useState(1);
   const [authorsMeta, setAuthorsMeta] = useState<any>({});
   const [authorsPage, setAuthorsPage] = useState(1);
+
+  const posAuthorGroups = useMemo(() => {
+    const groupsMap = new Map<
+      string,
+      {
+        key: string;
+        authorId: number | null;
+        authorName: string;
+        qrCodeUrl: string;
+        items: { book: any; quantity: number }[];
+        subtotal: number;
+        totalQty: number;
+      }
+    >();
+
+    (posCart || []).forEach((item) => {
+      const book =
+        (books || []).find((b: any) => b?.id === item?.book?.id) || item?.book;
+      if (!book) return;
+      const authorId = book?.author?.id ?? book?.authorId ?? null;
+      const fallbackAuthor = authorId
+        ? (authors || []).find((a: any) => a?.id === authorId)
+        : null;
+      const authorName =
+        book?.author?.name ||
+        fallbackAuthor?.name ||
+        book?.authorName ||
+        "Unknown Author";
+      const rawQrUrl =
+        book?.author?.qrCodeUrl || fallbackAuthor?.qrCodeUrl || "";
+      const key = authorId ? `author-${authorId}` : `name-${authorName}`;
+
+      if (!groupsMap.has(key)) {
+        groupsMap.set(key, {
+          key,
+          authorId,
+          authorName,
+          qrCodeUrl: rawQrUrl,
+          items: [],
+          subtotal: 0,
+          totalQty: 0,
+        });
+      }
+      const grp = groupsMap.get(key)!;
+      const qty = item?.quantity || 0;
+      grp.items.push(item);
+      grp.subtotal += (book?.mrp || 0) * qty;
+      grp.totalQty += qty;
+      if (!grp.qrCodeUrl && rawQrUrl) grp.qrCodeUrl = rawQrUrl;
+    });
+
+    return Array.from(groupsMap.values());
+  }, [posCart, books, authors]);
+
+  const isMultiAuthorPos = posAuthorGroups.length > 1;
+  const activePosAuthorGroup =
+    posAuthorGroups.find((g) => g.key === posQrAuthorKey) ||
+    posAuthorGroups.find((g) => posPaidAuthorAmounts[g.key] !== g.subtotal) ||
+    posAuthorGroups[0] ||
+    null;
+  const paidPosAuthorsCount = posAuthorGroups.filter(
+    (g) => posPaidAuthorAmounts[g.key] === g.subtotal,
+  ).length;
+  const allPosAuthorsPaid =
+    posAuthorGroups.length > 0 &&
+    paidPosAuthorsCount === posAuthorGroups.length;
+  const resolvePosAssetUrl = (url?: string | null) => {
+    if (!url) return "";
+    return url.match(/^(http|data:)/)
+      ? url
+      : `${API}${url.startsWith("/") ? "" : "/"}${url}`;
+  };
 
   // Modals state
   const [showParticipantsModal, setShowParticipantsModal] = useState(false);
@@ -9295,7 +9374,7 @@ const totalAuthorsBase = eventRegistrations.length;
               setIsPosOpen(true); 
               setPosMobileTab("catalog");
               if (!events || events.length === 0) fetchEvents(true);
-              if (!books || books.length === 0) fetchBooks(true);
+              fetchBooks(true);
             }}
             className="flex-1 flex items-center justify-center gap-2 px-4 py-3 border border-paa-gold bg-[#d4a017] text-white text-[10px] font-bold tracking-widest uppercase hover:bg-[#b08510] transition-colors rounded-full active:scale-95 shadow-md hover:-translate-y-0.5 transition-all duration-300 ease-out"
           >
@@ -10337,7 +10416,7 @@ const totalAuthorsBase = eventRegistrations.length;
             </div>
 
             {/* Cart Section */}
-            <div className={`${posMobileTab === "cart" ? "flex" : "hidden md:flex"} w-full md:w-80 lg:w-96 bg-gray-50 flex-col shrink-0 min-h-0 overflow-hidden`}>
+            <div className={`${posMobileTab === "cart" ? "flex" : "hidden md:flex"} w-full md:w-96 lg:w-[420px] bg-gray-50 flex-col shrink-0 min-h-0 overflow-hidden`}>
               <div className="p-3 sm:p-4 border-b border-gray-200 bg-white shrink-0 flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <button
@@ -10353,7 +10432,13 @@ const totalAuthorsBase = eventRegistrations.length;
                 </div>
                 {(posCart || []).length > 0 && (
                   <button
-                    onClick={() => setPosCart([])}
+                    onClick={() => {
+                      setPosCart([]);
+                      setPosPaidAuthorAmounts({});
+                      setPosAuthorPaymentOverrides({});
+                      setPosQrAuthorKey("");
+                      setZoomedPosQr(null);
+                    }}
                     className="text-[10px] sm:text-xs font-bold text-red-500 hover:text-red-700 uppercase tracking-wider px-2 py-1 rounded hover:bg-red-50 transition-colors"
                   >
                     Clear All
@@ -10361,7 +10446,7 @@ const totalAuthorsBase = eventRegistrations.length;
                 )}
               </div>
 
-              <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-2.5">
+              <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3">
                 {!(posCart?.length) ? (
                   <div className="h-full min-h-[180px] flex flex-col items-center justify-center text-gray-400 gap-2">
                     <Package size={36} className="opacity-40" />
@@ -10374,79 +10459,285 @@ const totalAuthorsBase = eventRegistrations.length;
                     </button>
                   </div>
                 ) : (
-                  posCart.map(item => (
-                    <div key={item?.book?.id} className="bg-white p-2.5 sm:p-3 rounded-xl border border-gray-200 shadow-2xs flex gap-3 relative group">
-                      <button 
-                        onClick={() => setPosCart(prev => prev.filter(i => i?.book?.id !== item?.book?.id))} 
-                        className="absolute -top-1.5 -right-1.5 w-6 h-6 bg-red-50 text-red-500 rounded-full flex items-center justify-center shadow-xs hover:bg-red-500 hover:text-white transition-colors opacity-80 sm:opacity-0 sm:group-hover:opacity-100"
-                        title="Remove item"
-                      >
-                        <X size={13} />
-                      </button>
-                      <div className="w-12 h-16 bg-gray-50 rounded-lg shrink-0 overflow-hidden border border-gray-100">
-                         {item?.book?.coverUrl ? (
-                           <img 
-                             src={item.book.coverUrl.match(/^(http|data:)/) ? item.book.coverUrl : `${API}${item.book.coverUrl.startsWith('/') ? '' : '/'}${item.book.coverUrl}`} 
-                             className="w-full h-full object-cover" 
-                             alt={item.book.title || ''}
-                           />
-                         ) : null}
-                      </div>
-                      <div className="flex-1 min-w-0 flex flex-col justify-between py-0.5">
-                        <div>
-                          <p className="text-xs font-bold text-gray-900 line-clamp-1">{item?.book?.title || 'Unknown Title'}</p>
-                          <p className="text-[10px] text-gray-500 truncate">{item?.book?.author?.name || 'Unknown Author'}</p>
-                        </div>
-                        <div className="flex items-center justify-between mt-2 pt-1 border-t border-gray-50">
-                          <p className="text-xs font-bold text-paa-navy">₹{(item?.book?.mrp || 0) * (item?.quantity || 0)}</p>
-                          <div className="flex items-center bg-gray-50 rounded-full border border-gray-200 overflow-hidden">
-                            <button 
-                              onClick={() => setPosCart(p => p.map(i => i?.book?.id === item?.book?.id ? { ...i, quantity: Math.max(1, i.quantity - 1) } : i))} 
-                              className="w-7 h-7 sm:w-6 sm:h-6 flex items-center justify-center text-gray-600 hover:bg-gray-200 active:scale-95 transition-colors font-bold text-sm"
-                            >
-                              -
-                            </button>
-                            <span className="w-6 text-center text-xs font-bold">{item?.quantity || 0}</span>
-                            <button 
-                              onClick={() => setPosCart(p => p.map(i => i?.book?.id === item?.book?.id ? { ...i, quantity: (i.quantity || 0) + 1 } : i))} 
-                              className="w-7 h-7 sm:w-6 sm:h-6 flex items-center justify-center text-gray-600 hover:bg-gray-200 active:scale-95 transition-colors font-bold text-sm"
-                            >
-                              +
-                            </button>
+                  <>
+                    <div className="space-y-2.5">
+                      {posCart.map(item => (
+                        <div key={item?.book?.id} className="bg-white p-2.5 sm:p-3 rounded-xl border border-gray-200 shadow-2xs flex gap-3 relative group">
+                          <button 
+                            onClick={() => setPosCart(prev => prev.filter(i => i?.book?.id !== item?.book?.id))} 
+                            className="absolute -top-1.5 -right-1.5 w-6 h-6 bg-red-50 text-red-500 rounded-full flex items-center justify-center shadow-xs hover:bg-red-500 hover:text-white transition-colors opacity-80 sm:opacity-0 sm:group-hover:opacity-100"
+                            title="Remove item"
+                          >
+                            <X size={13} />
+                          </button>
+                          <div className="w-12 h-16 bg-gray-50 rounded-lg shrink-0 overflow-hidden border border-gray-100">
+                             {item?.book?.coverUrl ? (
+                               <img 
+                                 src={item.book.coverUrl.match(/^(http|data:)/) ? item.book.coverUrl : `${API}${item.book.coverUrl.startsWith('/') ? '' : '/'}${item.book.coverUrl}`} 
+                                 className="w-full h-full object-cover" 
+                                 alt={item.book.title || ''}
+                               />
+                             ) : null}
+                          </div>
+                          <div className="flex-1 min-w-0 flex flex-col justify-between py-0.5">
+                            <div>
+                              <p className="text-xs font-bold text-gray-900 line-clamp-1">{item?.book?.title || 'Unknown Title'}</p>
+                              <p className="text-[10px] text-gray-500 truncate">{item?.book?.author?.name || 'Unknown Author'}</p>
+                            </div>
+                            <div className="flex items-center justify-between mt-2 pt-1 border-t border-gray-50">
+                              <p className="text-xs font-bold text-paa-navy">₹{(item?.book?.mrp || 0) * (item?.quantity || 0)}</p>
+                              <div className="flex items-center bg-gray-50 rounded-full border border-gray-200 overflow-hidden">
+                                <button 
+                                  onClick={() => setPosCart(p => p.map(i => i?.book?.id === item?.book?.id ? { ...i, quantity: Math.max(1, i.quantity - 1) } : i))} 
+                                  className="w-7 h-7 sm:w-6 sm:h-6 flex items-center justify-center text-gray-600 hover:bg-gray-200 active:scale-95 transition-colors font-bold text-sm"
+                                >
+                                  -
+                                </button>
+                                <span className="w-6 text-center text-xs font-bold">{item?.quantity || 0}</span>
+                                <button 
+                                  onClick={() => setPosCart(p => p.map(i => i?.book?.id === item?.book?.id ? { ...i, quantity: (i.quantity || 0) + 1 } : i))} 
+                                  className="w-7 h-7 sm:w-6 sm:h-6 flex items-center justify-center text-gray-600 hover:bg-gray-200 active:scale-95 transition-colors font-bold text-sm"
+                                >
+                                  +
+                                </button>
+                              </div>
+                            </div>
                           </div>
                         </div>
-                      </div>
+                      ))}
                     </div>
-                  ))
+
+                    {/* Payment Method + Author UPI QR Section */}
+                    <div className="bg-white p-3 sm:p-3.5 rounded-xl border border-gray-200 shadow-2xs space-y-3">
+                      <div>
+                        <label className="text-[10px] font-bold uppercase tracking-wider text-gray-400 block mb-1.5">Payment Method</label>
+                        <div className="grid grid-cols-3 gap-2">
+                          {['UPI', 'Cash', 'Card'].map(m => (
+                            <button 
+                              key={m} 
+                              onClick={() => setPosPaymentMethod(m)} 
+                              className={`py-2 text-xs font-bold tracking-wider uppercase rounded-lg border transition-all active:scale-95 ${
+                                posPaymentMethod === m 
+                                  ? "bg-paa-navy text-white border-paa-navy shadow-xs" 
+                                  : "bg-gray-50 text-gray-600 border-gray-200 hover:border-gray-300"
+                              }`}
+                            >
+                              {m}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {posPaymentMethod === 'UPI' && activePosAuthorGroup && (() => {
+                        const resolvedQrUrl = resolvePosAssetUrl(activePosAuthorGroup.qrCodeUrl);
+                        const activeMethodOverride = posAuthorPaymentOverrides[activePosAuthorGroup.key] || "UPI";
+                        const activeGroupPaid = posPaidAuthorAmounts[activePosAuthorGroup.key] === activePosAuthorGroup.subtotal;
+                        const nextUnpaidGroup = posAuthorGroups.find(
+                          (g) => g.key !== activePosAuthorGroup.key && posPaidAuthorAmounts[g.key] !== g.subtotal,
+                        );
+
+                        return (
+                          <div className="pt-2 border-t border-gray-100 space-y-2.5">
+                            {isMultiAuthorPos && (
+                              <div className="bg-amber-50 border border-amber-200 rounded-lg p-2.5 space-y-2">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[11px] font-bold text-amber-900 uppercase tracking-wider">
+                                    Split UPI Payment ({paidPosAuthorsCount}/{posAuthorGroups.length} paid)
+                                  </span>
+                                  {allPosAuthorsPaid && (
+                                    <span className="text-[10px] font-bold text-green-700 bg-green-100 px-2 py-0.5 rounded-full">
+                                      All Confirmed
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-[11px] text-amber-800 leading-snug">
+                                  Books belong to multiple authors. Scan & confirm each author&apos;s QR for their share.
+                                </p>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {posAuthorGroups.map((grp, idx) => {
+                                    const isPaid = posPaidAuthorAmounts[grp.key] === grp.subtotal;
+                                    const isActive = grp.key === activePosAuthorGroup.key;
+                                    const methodLabel = posAuthorPaymentOverrides[grp.key];
+                                    return (
+                                      <button
+                                        key={grp.key}
+                                        type="button"
+                                        onClick={() => setPosQrAuthorKey(grp.key)}
+                                        className={`px-2 py-1 rounded-lg text-[11px] font-bold border transition-all flex items-center gap-1 active:scale-95 ${
+                                          isActive
+                                            ? "bg-paa-navy text-white border-paa-navy shadow-xs"
+                                            : isPaid
+                                              ? "bg-green-50 text-green-800 border-green-300"
+                                              : "bg-white text-gray-700 border-amber-200 hover:border-paa-navy/40"
+                                        }`}
+                                      >
+                                        <span>{idx + 1}. {grp.authorName.split(" ")[0]}</span>
+                                        <span className="opacity-80">₹{grp.subtotal}</span>
+                                        {methodLabel === "Cash" && <span className="text-[9px] uppercase opacity-75">(Cash)</span>}
+                                        {isPaid && <Check size={11} className={isActive ? "text-paa-gold" : "text-green-600"} />}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
+
+                            <div className="bg-gray-50 border border-gray-200 rounded-xl p-3 flex flex-col items-center text-center space-y-2">
+                              <div className="w-full flex items-start justify-between gap-2 text-left">
+                                <div className="min-w-0">
+                                  <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                                    {isMultiAuthorPos
+                                      ? `Author ${posAuthorGroups.findIndex(g => g.key === activePosAuthorGroup.key) + 1} of ${posAuthorGroups.length}`
+                                      : "Pay Author via UPI"}
+                                  </p>
+                                  <p className="text-xs font-bold text-paa-navy truncate">
+                                    {activePosAuthorGroup.authorName}
+                                  </p>
+                                  {isMultiAuthorPos && (
+                                    <p className="text-[10px] text-gray-500 line-clamp-2 mt-0.5">
+                                      {activePosAuthorGroup.items.map(i => `${i?.book?.title} ×${i?.quantity}`).join(", ")}
+                                    </p>
+                                  )}
+                                </div>
+                                <span className="shrink-0 bg-paa-navy text-paa-gold text-xs font-black px-2.5 py-1 rounded-lg">
+                                  ₹{activePosAuthorGroup.subtotal}
+                                </span>
+                              </div>
+
+                              {isMultiAuthorPos && activeMethodOverride === "Cash" ? (
+                                <div className="w-full py-4 px-3 bg-green-50 border border-green-200 rounded-lg flex flex-col items-center gap-1.5">
+                                  <span className="text-xs font-bold text-green-800">
+                                    Collect ₹{activePosAuthorGroup.subtotal} in Cash for {activePosAuthorGroup.authorName}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setPosAuthorPaymentOverrides(prev => {
+                                      const next = { ...prev };
+                                      delete next[activePosAuthorGroup.key];
+                                      return next;
+                                    })}
+                                    className="text-[10px] font-bold text-paa-navy underline hover:text-paa-gold"
+                                  >
+                                    Switch back to UPI QR
+                                  </button>
+                                </div>
+                              ) : resolvedQrUrl && !posBrokenQrUrls[resolvedQrUrl] ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setZoomedPosQr({
+                                        authorName: activePosAuthorGroup.authorName,
+                                        amount: activePosAuthorGroup.subtotal,
+                                        qrUrl: resolvedQrUrl,
+                                      })
+                                    }
+                                    className="bg-white p-1.5 rounded-xl border border-gray-200 shadow-xs hover:border-paa-gold transition-colors group"
+                                    title="Click to enlarge QR"
+                                  >
+                                    <img
+                                      src={resolvedQrUrl}
+                                      alt={`${activePosAuthorGroup.authorName} UPI QR`}
+                                      onError={() =>
+                                        setPosBrokenQrUrls((prev) => ({
+                                          ...prev,
+                                          [resolvedQrUrl]: true,
+                                        }))
+                                      }
+                                      className="w-36 h-36 sm:w-40 sm:h-40 object-contain rounded-lg"
+                                    />
+                                    <span className="block text-[10px] font-semibold text-gray-400 group-hover:text-paa-navy mt-1">
+                                      Tap QR to enlarge
+                                    </span>
+                                  </button>
+                                  <p className="text-[11px] text-gray-500">
+                                    Scan to pay <strong className="text-paa-navy">₹{activePosAuthorGroup.subtotal}</strong> directly to {activePosAuthorGroup.authorName}
+                                  </p>
+                                </>
+                              ) : (
+                                <div className="w-full py-4 px-3 border-2 border-dashed border-gray-300 rounded-xl bg-white flex flex-col items-center gap-1.5 text-gray-500">
+                                  <QrCode size={28} className="opacity-40" />
+                                  <p className="text-[11px] font-semibold text-gray-600">
+                                    No UPI QR uploaded for {activePosAuthorGroup.authorName}
+                                  </p>
+                                  {isMultiAuthorPos ? (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setPosAuthorPaymentOverrides((prev) => ({
+                                          ...prev,
+                                          [activePosAuthorGroup.key]: "Cash",
+                                        }))
+                                      }
+                                      className="mt-1 px-2.5 py-1 bg-green-50 text-green-700 border border-green-200 rounded-md text-[10px] font-bold hover:bg-green-100 transition-colors"
+                                    >
+                                      Collect ₹{activePosAuthorGroup.subtotal} via Cash instead
+                                    </button>
+                                  ) : (
+                                    <p className="text-[10px] text-gray-400">
+                                      Switch to Cash/Card or confirm direct payment below.
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+
+                              {isMultiAuthorPos && (
+                                <div className="w-full pt-1 flex items-center gap-2">
+                                  {activeGroupPaid ? (
+                                    <div className="w-full flex items-center justify-between bg-green-50 border border-green-200 rounded-lg px-2.5 py-1.5">
+                                      <span className="text-[11px] font-bold text-green-700 flex items-center gap-1">
+                                        <CheckCircle size={13} /> ₹{activePosAuthorGroup.subtotal} Confirmed
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setPosPaidAuthorAmounts((prev) => {
+                                            const next = { ...prev };
+                                            delete next[activePosAuthorGroup.key];
+                                            return next;
+                                          })
+                                        }
+                                        className="text-[10px] font-bold text-gray-500 hover:text-red-600 uppercase"
+                                      >
+                                        Undo
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setPosPaidAuthorAmounts((prev) => ({
+                                          ...prev,
+                                          [activePosAuthorGroup.key]: activePosAuthorGroup.subtotal,
+                                        }));
+                                        if (nextUnpaidGroup) {
+                                          setPosQrAuthorKey(nextUnpaidGroup.key);
+                                        }
+                                      }}
+                                      className="w-full py-2 px-3 bg-paa-navy hover:bg-paa-navy/90 text-white text-[11px] font-bold uppercase tracking-wider rounded-lg transition-all active:scale-95 flex items-center justify-center gap-1.5"
+                                    >
+                                      <CheckCircle size={13} className="text-paa-gold" />
+                                      Confirm ₹{activePosAuthorGroup.subtotal} Received{nextUnpaidGroup ? " & Next →" : ""}
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  </>
                 )}
               </div>
 
               {/* Cart Footer */}
-              <div className="p-3.5 sm:p-4 bg-white border-t border-gray-200 shrink-0 space-y-3.5 shadow-lg md:shadow-none">
+              <div className="p-3.5 sm:p-4 bg-white border-t border-gray-200 shrink-0 space-y-2.5 shadow-lg md:shadow-none">
                 <div className="flex justify-between items-end">
                   <span className="text-xs sm:text-sm text-gray-500 font-medium">Total Amount</span>
                   <span className="text-xl sm:text-2xl font-black text-paa-navy">
                     ₹{(posCart || []).reduce((s, i) => s + ((i?.book?.mrp || 0) * (i?.quantity || 0)), 0)}
                   </span>
-                </div>
-                
-                <div>
-                  <label className="text-[10px] font-bold uppercase tracking-wider text-gray-400 block mb-1.5">Payment Method</label>
-                  <div className="grid grid-cols-3 gap-2">
-                    {['UPI', 'Cash', 'Card'].map(m => (
-                      <button 
-                        key={m} 
-                        onClick={() => setPosPaymentMethod(m)} 
-                        className={`py-2 text-xs font-bold tracking-wider uppercase rounded-lg border transition-all active:scale-95 ${
-                          posPaymentMethod === m 
-                            ? "bg-paa-navy text-white border-paa-navy shadow-xs" 
-                            : "bg-gray-50 text-gray-600 border-gray-200 hover:border-gray-300"
-                        }`}
-                      >
-                        {m}
-                      </button>
-                    ))}
-                  </div>
                 </div>
 
                 {!selectedPosEventId && (
@@ -10456,20 +10747,40 @@ const totalAuthorsBase = eventRegistrations.length;
                 )}
 
                 <button
-                  disabled={!(posCart?.length) || isCheckingOutPos || !selectedPosEventId}
+                  disabled={
+                    !(posCart?.length) ||
+                    isCheckingOutPos ||
+                    !selectedPosEventId ||
+                    (posPaymentMethod === 'UPI' && isMultiAuthorPos && !allPosAuthorsPaid)
+                  }
                   onClick={async () => {
                     try {
                       setIsCheckingOutPos(true);
+                      const paymentMethods: Record<number, string> = {};
+                      if (posPaymentMethod === 'UPI') {
+                        posAuthorGroups.forEach((g) => {
+                          if (g.authorId) {
+                            paymentMethods[g.authorId] = posAuthorPaymentOverrides[g.key] || 'UPI';
+                          }
+                        });
+                      }
                       await axios.post(`${API}/api/admin/pos/checkout`, {
                         cart: posCart.map(i => ({ bookId: i?.book?.id, quantity: i?.quantity })),
                         paymentMethod: posPaymentMethod,
+                        paymentMethods,
                         eventId: selectedPosEventId
                       }, { headers: { Authorization: `Bearer ${localStorage.getItem("token")}` } });
                       
                       toast.success("Checkout successful!");
                       setPosCart([]);
+                      setPosPaidAuthorAmounts({});
+                      setPosAuthorPaymentOverrides({});
+                      setPosQrAuthorKey("");
+                      setZoomedPosQr(null);
                       setIsPosOpen(false);
                       setPosMobileTab("catalog");
+                      fetchEvents(true);
+                      fetchOverview(true);
                     } catch (e: any) {
                       toast.error(e.response?.data?.error || "Checkout failed");
                     } finally {
@@ -10478,11 +10789,60 @@ const totalAuthorsBase = eventRegistrations.length;
                   }}
                   className="w-full py-3 sm:py-3.5 bg-[#d4a017] hover:bg-[#b08510] active:scale-95 text-white text-xs sm:text-sm font-bold tracking-widest uppercase rounded-xl shadow-md transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                 >
-                  {isCheckingOutPos ? "Processing..." : !selectedPosEventId ? "Select Event Context" : "Complete Checkout"}
+                  {isCheckingOutPos
+                    ? "Processing..."
+                    : !selectedPosEventId
+                      ? "Select Event Context"
+                      : posPaymentMethod === 'UPI' && isMultiAuthorPos && !allPosAuthorsPaid
+                        ? `Confirm All Author Payments (${paidPosAuthorsCount}/${posAuthorGroups.length})`
+                        : isMultiAuthorPos && posPaymentMethod === 'UPI'
+                          ? `Complete Checkout (${posAuthorGroups.length} Authors Paid)`
+                          : "Complete Checkout"}
                 </button>
               </div>
             </div>
           </div>
+
+          {zoomedPosQr && (
+            <div
+              onClick={() => setZoomedPosQr(null)}
+              className="fixed inset-0 z-[100000] bg-black/75 flex items-center justify-center p-4"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="bg-white rounded-2xl max-w-sm w-full p-5 text-center space-y-3 shadow-2xl"
+              >
+                <div className="flex items-center justify-between">
+                  <div className="text-left">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400">Scan Author UPI QR</p>
+                    <h4 className="text-sm font-bold text-paa-navy">{zoomedPosQr.authorName}</h4>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setZoomedPosQr(null)}
+                    className="p-1.5 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-600"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+                <div className="text-2xl font-black text-paa-navy">₹{zoomedPosQr.amount}</div>
+                <div className="bg-gray-50 p-3 rounded-xl border border-gray-200 inline-block">
+                  <img
+                    src={zoomedPosQr.qrUrl}
+                    alt={`${zoomedPosQr.authorName} UPI QR`}
+                    className="w-64 h-64 sm:w-72 sm:h-72 object-contain mx-auto rounded-lg bg-white"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setZoomedPosQr(null)}
+                  className="w-full py-2.5 bg-paa-navy text-white text-xs font-bold uppercase tracking-wider rounded-xl"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
