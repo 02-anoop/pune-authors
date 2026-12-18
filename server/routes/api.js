@@ -9,7 +9,7 @@ const { getCache, setCache, invalidateCache } = require('../utils/cache');
 const { isAdmin, verifyToken, optionalVerifyToken } = require('../middleware/auth');
 const { sendNotificationEmail, emailWrap, getAdminEmails } = require('../utils/email');
 const { upload } = require('../config/upload');
-const { inr } = require('../utils/helpers');
+const { inr, computeEventRevenueAndSold } = require('../utils/helpers');
 const path = require('path');
 const fs = require('fs');
 
@@ -51,6 +51,7 @@ const invalidateAuthorAndAdminCaches = (email, includePublicCatalogue = true) =>
   }
   invalidateCache('adminAuthors');
   invalidateCache('admin:dashboard-stats');
+  invalidateCache('author:group-analytics');
   if (email) {
     invalidateCache(`author:dashboard:${email}`);
     invalidateCache(`author:events:${email}`);
@@ -2522,13 +2523,23 @@ router.get('/api/admin/dashboard-stats', verifyToken, isAdmin, async (req, res) 
         where: { status: { in: ['Completed', 'Delivered', 'Shipped', 'Dispatched'] } }
       }),
       prisma.event.findMany({
-        where: { isArchived: false },
+        where: { isArchived: false, status: { notIn: ['Proposed', 'Rejected', 'Pending Approval'] } },
         select: {
           id: true,
           aggRevenue: true,
           aggSold: true,
           status: true,
-          eventBooks: { select: { soldStock: true } }
+          eventBooks: {
+            where: { isArchived: false },
+            select: { bookId: true, soldStock: true, overrideMrp: true, book: { select: { mrp: true } } }
+          },
+          eventAuthors: {
+            select: { manualTotalSold: true, manualTotalRevenue: true }
+          },
+          posOrders: {
+            where: { paymentStatus: 'CONFIRMED' },
+            select: { totalAmount: true, items: { select: { bookId: true, quantity: true, price: true } } }
+          }
         }
       }),
       prisma.orderItem.aggregate({
@@ -2544,12 +2555,9 @@ router.get('/api/admin/dashboard-stats', verifyToken, isAdmin, async (req, res) 
     let eventsRevenue = 0;
     let eventsBooksSold = 0;
     allEventsForStats.forEach(evt => {
-      const books = evt.aggSold != null
-        ? evt.aggSold
-        : (evt.eventBooks?.reduce((s, eb) => s + (eb.soldStock || 0), 0) || 0);
-      const rev = evt.aggRevenue != null ? evt.aggRevenue : (Number(books) * 200);
-      eventsBooksSold += (Number(books) || 0);
-      eventsRevenue += (Number(rev) || 0);
+      const { sold, revenue } = computeEventRevenueAndSold(evt);
+      eventsBooksSold += (Number(sold) || 0);
+      eventsRevenue += (Number(revenue) || 0);
     });
 
     const totalRevenue = webRevenue + eventsRevenue;
@@ -4495,6 +4503,7 @@ router.get('/api/admin/sales-report', verifyToken, isAdmin, async (req, res) => 
 
     const posOrders = await prisma.posOrder.findMany({
       where: {
+        paymentStatus: 'CONFIRMED',
         createdAt: { gte: start, lte: end }
       },
       include: { event: true, items: { include: { book: { include: { author: true } } } } }
@@ -4514,12 +4523,12 @@ router.get('/api/admin/sales-report', verifyToken, isAdmin, async (req, res) => 
       bookFairs: { revenue: 0, books: 0, orders: 0 }
     };
 
-    const processItem = (date, channel, eventName, authorName, title, genre, subGenre, qty, price, orderId) => {
+    const processItem = (date, channel, eventName, authorName, title, genre, subGenre, qty, price, orderId, overrideRev = null) => {
       const fullDateStr = date.toISOString().split('T')[0];
       const monthStr = date.toISOString().slice(0, 7);
       const chartDateStr = (filterType === 'ytd' || filterType === 'lifetime') ? monthStr : fullDateStr;
 
-      const rev = qty * price;
+      const rev = overrideRev != null ? overrideRev : (qty * price);
 
       totalRevenue += rev;
       totalBooksSold += qty;
@@ -4543,9 +4552,38 @@ router.get('/api/admin/sales-report', verifyToken, isAdmin, async (req, res) => 
     };
 
     webOrders.forEach(o => {
-      o.items.forEach(i => {
-        processItem(o.createdAt, 'Web Orders', '-', i.book.author?.name || 'Unknown', i.book.title, i.book.genre, i.book.subGenre, i.quantity, i.book.mrp, `PAA-${String(o.id).padStart(4, '0')}`);
-        const rev = i.quantity * i.book.mrp;
+      const activeItems = (o.items || []).filter(i => !['Cancelled', 'Rejected'].includes(i.status));
+      if (activeItems.length === 0) return;
+
+      const itemsMrpTotal = activeItems.reduce((s, i) => s + (i.quantity * (i.book?.mrp || 0)), 0);
+      const orderTotal = (o.amount != null && o.amount > 0) ? Number(o.amount) : itemsMrpTotal;
+      let allocated = 0;
+
+      activeItems.forEach((i, idx) => {
+        const baseRev = i.quantity * (i.book?.mrp || 0);
+        let rev = baseRev;
+        if (orderTotal !== itemsMrpTotal) {
+          if (idx === activeItems.length - 1) {
+            rev = Math.max(0, Math.round((orderTotal - allocated) * 100) / 100);
+          } else if (itemsMrpTotal > 0) {
+            rev = Math.round(((baseRev / itemsMrpTotal) * orderTotal) * 100) / 100;
+          }
+        }
+        allocated += rev;
+
+        processItem(
+          o.createdAt,
+          'Web Orders',
+          '-',
+          i.book?.author?.name || 'Unknown',
+          i.book?.title || 'Unknown Book',
+          i.book?.genre,
+          i.book?.subGenre,
+          i.quantity,
+          i.quantity > 0 ? (rev / i.quantity) : (i.book?.mrp || 0),
+          `PAA-${String(o.id).padStart(4, '0')}`,
+          rev
+        );
         channelDataMap.Web += rev;
         kpiSplits.web.revenue += rev;
         kpiSplits.web.books += i.quantity;
@@ -4574,7 +4612,8 @@ router.get('/api/admin/sales-report', verifyToken, isAdmin, async (req, res) => 
 
     const manualEvents = await prisma.event.findMany({
       where: {
-        isArchived: false
+        isArchived: false,
+        status: { notIn: ['Proposed', 'Rejected', 'Pending Approval'] }
       },
       include: {
         eventAuthors: {
@@ -4582,8 +4621,12 @@ router.get('/api/admin/sales-report', verifyToken, isAdmin, async (req, res) => 
           include: { author: { include: { books: { where: { isArchived: false } } } } }
         },
         eventBooks: {
-          where: { soldStock: { gt: 0 } },
+          where: { isArchived: false, soldStock: { gt: 0 } },
           include: { book: { include: { author: true } } }
+        },
+        posOrders: {
+          where: { paymentStatus: 'CONFIRMED' },
+          select: { totalAmount: true, items: { select: { bookId: true, quantity: true, price: true } } }
         }
       }
     });
@@ -4608,19 +4651,9 @@ router.get('/api/admin/sales-report', verifyToken, isAdmin, async (req, res) => 
           totalOrders += 1;
         }
 
-        let totalEvtSold = evt.aggSold != null
-          ? evt.aggSold
-          : (evt.eventBooks?.reduce((s, eb) => s + (eb.soldStock || 0), 0) || 0);
-
-        let totalEvtRev = evt.aggRevenue != null ? evt.aggRevenue : (totalEvtSold * 200) || 0;
-
-        if (posBooksForEvent > 0 && totalEvtSold >= posBooksForEvent) {
-          totalEvtSold -= posBooksForEvent;
-          totalEvtRev = Math.max(0, totalEvtRev - (posOrders.filter(po => po.eventId === evt.id).reduce((sum, po) => sum + (po.totalAmount || 0), 0)));
-        } else if (posBooksForEvent > 0 && totalEvtSold < posBooksForEvent) {
-          totalEvtSold = 0;
-          totalEvtRev = 0;
-        }
+        const evtMetrics = computeEventRevenueAndSold(evt, evt.posOrders);
+        let totalEvtSold = Math.max(0, evtMetrics.sold - evtMetrics.posSold);
+        let totalEvtRev = Math.max(0, evtMetrics.revenue - evtMetrics.posRev);
 
         if (totalEvtSold > 0 || totalEvtRev > 0) {
           totalRevenue += totalEvtRev;
@@ -6839,12 +6872,21 @@ router.get('/api/author/group-analytics', verifyToken, async (req, res) => {
           aggRevenue: true,
           status: true,
           createdAt: true,
+          eventAuthors: {
+            select: { manualTotalSold: true, manualTotalRevenue: true }
+          },
           eventBooks: {
+            where: { isArchived: false },
             select: {
+              bookId: true,
               soldStock: true,
               overrideMrp: true,
               book: { select: { mrp: true } }
             }
+          },
+          posOrders: {
+            where: { paymentStatus: 'CONFIRMED' },
+            select: { totalAmount: true, items: { select: { bookId: true, quantity: true, price: true } } }
           }
         },
         orderBy: { id: 'asc' }
@@ -6897,13 +6939,12 @@ router.get('/api/author/group-analytics', verifyToken, async (req, res) => {
       if (isBookFair) totalBookFairs++;
       else totalLiteraryEvents++;
 
-      const books = evt.aggSold != null
-        ? evt.aggSold
-        : (evt.eventBooks?.reduce((s, eb) => s + (eb.soldStock || 0), 0) || 0);
-      const rev = evt.aggRevenue != null ? evt.aggRevenue : (Number(books) * 200);
+      const { sold: books, revenue: rev } = computeEventRevenueAndSold(evt);
 
-      eventsBooksSold += (Number(books) || 0);
-      eventsRevenue += (Number(rev) || 0);
+      if (!['Proposed', 'Rejected', 'Pending Approval'].includes(evt.status)) {
+        eventsBooksSold += (Number(books) || 0);
+        eventsRevenue += (Number(rev) || 0);
+      }
 
       return {
         id: evt.id,
@@ -6994,10 +7035,7 @@ router.get('/api/author/group-analytics', verifyToken, async (req, res) => {
 
     const validEvents = allEvents.filter(e => !e.isArchived && e.status !== 'Proposed' && e.status !== 'Rejected' && e.status !== 'Pending Approval');
     const totalEventsOrganized = validEvents.length;
-    const totalBooksSoldEvents = validEvents.reduce((acc, evt) => {
-      const books = evt.aggSold != null ? evt.aggSold : (evt.status === 'Legacy Archive' ? 0 : (evt.eventBooks?.reduce((s, eb) => s + (eb.soldStock || 0), 0) || 0));
-      return acc + (Number(books) || 0);
-    }, 0);
+    const totalBooksSoldEvents = validEvents.reduce((acc, evt) => acc + computeEventRevenueAndSold(evt).sold, 0);
 
     const nowTime = Date.now();
     const forthcomingEvents = validEvents.filter(e => {
@@ -7006,10 +7044,7 @@ router.get('/api/author/group-analytics', verifyToken, async (req, res) => {
       return !isNaN(d) && d > nowTime;
     }).length;
 
-    const totalGrossRevenueEvents = validEvents.reduce((acc, evt) => {
-      const revenue = evt.aggRevenue != null ? evt.aggRevenue : (evt.status === 'Legacy Archive' ? 0 : (evt.eventBooks?.reduce((s, eb) => s + (eb.soldStock || 0) * ((parseFloat(eb.overrideMrp) || parseFloat(eb.book?.mrp)) || 0), 0) || 0));
-      return acc + (Number(revenue) || 0);
-    }, 0);
+    const totalGrossRevenueEvents = validEvents.reduce((acc, evt) => acc + computeEventRevenueAndSold(evt).revenue, 0);
 
     const result = {
       kpis: {
@@ -7748,32 +7783,28 @@ router.get('/api/admin/events', verifyToken, isAdmin, async (req, res) => {
       orderBy: { createdAt: 'desc' },
       include: {
         _count: { select: { eventAuthors: { where: { optInStatus: { notIn: ['Pending', 'Declined', 'Rejected'] } } }, eventBooks: { where: { isArchived: false } } } },
-        eventAuthors: { select: { optInStatus: true } },
-        eventBooks: { where: { isArchived: false }, select: { listedStock: true, soldStock: true, book: { select: { mrp: true } } } },
+        eventAuthors: { select: { optInStatus: true, manualTotalSold: true, manualTotalRevenue: true } },
+        eventBooks: { where: { isArchived: false }, select: { bookId: true, listedStock: true, soldStock: true, overrideMrp: true, book: { select: { mrp: true } } } },
         posOrders: {
           where: { paymentStatus: 'CONFIRMED' },
-          include: { items: { select: { quantity: true, price: true } } }
+          include: { items: { select: { bookId: true, quantity: true, price: true } } }
         },
         galleryEvent: { include: { images: true } }
       }
     });
     const processed = events.map(e => {
-      let posSold = 0;
-      let posRevenue = 0;
-      if (e.posOrders) {
-        e.posOrders.forEach(po => {
-          if (po.items) {
-            po.items.forEach(poi => {
-              posSold += poi.quantity;
-              posRevenue += (poi.quantity * (poi.price || 0));
-            });
-          }
-        });
-      }
+      const { sold: computedSold, revenue: computedRevenue, posSold, posRev } = computeEventRevenueAndSold(e);
       const isLive = (e.status === 'Upcoming' && isEventLiveToday(e));
       // Strip posOrders from payload to save bandwidth, just send the totals
       const { posOrders, ...rest } = e;
-      return { ...rest, status: isLive ? 'Live' : e.status, livePosSold: posSold, livePosRevenue: posRevenue };
+      return {
+        ...rest,
+        status: isLive ? 'Live' : e.status,
+        livePosSold: posSold,
+        livePosRevenue: posRev,
+        computedSold,
+        computedRevenue
+      };
     });
     res.json(processed);
   } catch (error) {
@@ -7845,6 +7876,9 @@ router.put('/api/admin/events/:id', verifyToken, isAdmin, upload.single('banner'
     if (existingEvent && status && status !== existingEvent.status) {
       await notifyAuthorOfEventProposalDecision(existingEvent, status);
     }
+
+    invalidateCache('admin:dashboard-stats');
+    invalidateCache('author:group-analytics');
 
     res.json(event);
   } catch (error) {
@@ -8233,9 +8267,13 @@ router.delete('/api/admin/events/:id', verifyToken, isAdmin, async (req, res) =>
     const { hard } = req.query;
     if (hard === 'true') {
       await prisma.event.delete({ where: { id: eventId } });
+      invalidateCache('admin:dashboard-stats');
+      invalidateCache('author:group-analytics');
       return res.json({ success: true, message: 'Event permanently deleted' });
     } else {
       await prisma.event.update({ where: { id: eventId }, data: { isArchived: true } });
+      invalidateCache('admin:dashboard-stats');
+      invalidateCache('author:group-analytics');
       return res.json({ success: true, message: 'Event archived' });
     }
   } catch (error) {
@@ -8249,6 +8287,8 @@ router.put('/api/admin/events/:id/restore', verifyToken, isAdmin, async (req, re
   try {
     const eventId = parseInt(req.params.id);
     await prisma.event.update({ where: { id: eventId }, data: { isArchived: false } });
+    invalidateCache('admin:dashboard-stats');
+    invalidateCache('author:group-analytics');
     res.json({ success: true });
   } catch (error) {
     console.error(error);
@@ -9125,6 +9165,7 @@ router.post('/api/pos/events/:eventId/pos-checkout', optionalVerifyToken, async 
     }, { maxWait: 15000, timeout: 30000 });
 
     invalidateCache('admin:dashboard-stats');
+    invalidateCache('author:group-analytics');
 
     // Invalidate caches for all authors involved in this POS sale
     const authorIds = new Set();
@@ -9208,6 +9249,7 @@ router.delete('/api/pos/orders/:orderId', optionalVerifyToken, async (req, res) 
     });
 
     invalidateCache('admin:dashboard-stats');
+    invalidateCache('author:group-analytics');
     if (req.affectedAuthorIds) {
       for (const authorId of req.affectedAuthorIds) {
         const author = await prisma.author.findUnique({ where: { id: authorId } });

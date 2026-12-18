@@ -4,7 +4,7 @@ import { Users, Activity, Clock, ShoppingCart, BookOpen, Calendar as CalendarIco
 import { ResponsiveContainer, LineChart, Line, CartesianGrid, XAxis, YAxis, Tooltip as RechartsTooltip, PieChart as RechartsPieChart, Pie, Cell, BarChart, Bar, LabelList, ScatterChart, Scatter, ZAxis } from 'recharts';
 import axios from 'axios';
 import { toast } from 'sonner';
-import { getAuthorParticipationStats } from './OperationsDashboardPage';
+import { getAuthorParticipationStats, getEventSalesMetrics } from './OperationsDashboardPage';
 
 const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899'];
 
@@ -222,23 +222,16 @@ export const AdminOverviewTab = React.memo(({ refreshTrigger, books, authors, or
       .sort((a, b) => b.percentage - a.percentage || b.participated - a.participated)
       .slice(0, 20);
 
-    const totalEventsBooksSold = (events || []).reduce((acc: number, evt: any) => {
-      const books = evt.aggSold != null
-        ? evt.aggSold
-        : evt.isLegacy
-          ? 0
-          : (evt.eventBooks?.reduce((s: number, eb: any) => s + (eb.soldStock || 0), 0) || 0);
-      return acc + (Number(books) || 0);
+    const validEventsForTotals = (events || []).filter(
+      (evt: any) => !evt.isArchived && !evt.isProposed && !['Proposed', 'Rejected', 'Pending Approval'].includes(evt.status)
+    );
+
+    const totalEventsBooksSold = validEventsForTotals.reduce((acc: number, evt: any) => {
+      return acc + getEventSalesMetrics(evt).sold;
     }, 0);
 
-    const totalEventsRevenue = (events || []).reduce((acc: number, evt: any) => {
-      const books = evt.aggSold != null
-        ? evt.aggSold
-        : evt.isLegacy
-          ? 0
-          : (evt.eventBooks?.reduce((s: number, eb: any) => s + (eb.soldStock || 0), 0) || 0);
-      const rev = evt.aggRevenue != null ? evt.aggRevenue : (Number(books) * 200);
-      return acc + (Number(rev) || 0);
+    const totalEventsRevenue = validEventsForTotals.reduce((acc: number, evt: any) => {
+      return acc + getEventSalesMetrics(evt).revenue;
     }, 0);
 
     const totalWebBooksSold = (orders || []).filter((o: any) => ['Completed', 'Delivered', 'Shipped', 'Dispatched'].includes(o.status || o.orderStatus)).reduce((sum: number, o: any) => sum + (o.items?.reduce((s: number, i: any) => s + (i.quantity || 1), 0) || o.quantity || 1), 0);
@@ -382,17 +375,17 @@ export const AdminOverviewTab = React.memo(({ refreshTrigger, books, authors, or
           },
           {
             label: 'Total Revenue',
-            value: (liveCalculatedRevenue !== null || dynamicRevenue !== null || stats?.totalRevenue !== undefined)
-              ? `₹${(liveCalculatedRevenue !== null ? liveCalculatedRevenue : (dynamicRevenue !== null ? dynamicRevenue : (stats?.totalRevenue || 0))).toLocaleString()}` : null,
+            value: (stats?.totalRevenue !== undefined || dynamicRevenue !== null || liveCalculatedRevenue !== null)
+              ? `₹${(stats?.totalRevenue !== undefined ? stats.totalRevenue : (dynamicRevenue !== null ? dynamicRevenue : (liveCalculatedRevenue || 0))).toLocaleString()}` : null,
             icon: TrendingUp, bg: '#ef4444', tabId: 'sales_report' // Bright Red
           },
           { label: 'Orders Delayed', value: `${delayedOrdersRate}%`, icon: Clock, bg: '#f59e0b', tabId: 'web_orders' }, // Bright Amber
           { label: 'Pending Orders', value: pendingOrdersCount ?? 0, icon: Package, bg: '#10b981', tabId: 'web_orders' }, // Bright Emerald
           {
             label: 'Books Sold',
-            value: (liveCalculatedBooksSold !== null
-              ? liveCalculatedBooksSold
-              : (dynamicBooksSold !== null ? dynamicBooksSold : (stats?.totalBooksSold || 0))).toLocaleString(),
+            value: (stats?.totalBooksSold !== undefined
+              ? stats.totalBooksSold
+              : (dynamicBooksSold !== null ? dynamicBooksSold : (liveCalculatedBooksSold || 0))).toLocaleString(),
             icon: ShoppingCart, bg: '#8b5cf6', tabId: 'sales_report' // Bright Violet
           },
         ].map((kpi: any, i) => (

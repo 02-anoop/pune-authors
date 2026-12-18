@@ -920,6 +920,35 @@ const parseEventDateHelper = (dateStr: string) => {
   return isNaN(d.getTime()) ? new Date(0) : d;
 };
 
+export const getEventSalesMetrics = (evt: any) => {
+  if (!evt) return { sold: 0, revenue: 0 };
+  if (evt.computedSold != null && evt.computedRevenue != null) {
+    return {
+      sold: Number(evt.computedSold) || 0,
+      revenue: Number(evt.computedRevenue) || 0,
+    };
+  }
+  const ebs = (evt.eventBooks || []).filter((eb: any) => !eb.isArchived);
+  const ebSold = ebs.reduce((s: number, eb: any) => s + (Number(eb.soldStock) || 0), 0);
+  const ebMrpRev = ebs.reduce(
+    (s: number, eb: any) =>
+      s + (Number(eb.soldStock) || 0) * ((parseFloat(eb.overrideMrp) || parseFloat(eb.mrp) || parseFloat(eb.book?.mrp)) || 0),
+    0,
+  );
+  const posSold = Number(evt.livePosSold) || 0;
+  const posRev = Number(evt.livePosRevenue) || 0;
+  const hasGranularOrPos = ebSold > 0 || posSold > 0;
+
+  const sold = (evt.aggSold != null && (Number(evt.aggSold) > 0 || !hasGranularOrPos))
+    ? Number(evt.aggSold)
+    : Math.max(ebSold, posSold);
+  const revenue = (evt.aggRevenue != null && (Number(evt.aggRevenue) > 0 || !hasGranularOrPos))
+    ? Number(evt.aggRevenue)
+    : Math.max(ebMrpRev, posRev);
+
+  return { sold: Number(sold) || 0, revenue: Number(revenue) || 0 };
+};
+
 export const getAuthorParticipationStats = (author: any, allEvents: any[]) => {
   if (!author) return { participated: 0, total: 0, percentage: 0 };
 
@@ -4252,13 +4281,13 @@ const totalAuthorsBase = eventRegistrations.length;
             ? "NA"
             : totalListedBase;
       const totalSold =
-        selectedEventBreakdown.aggSold != null
+        selectedEventBreakdown.aggSold != null && (Number(selectedEventBreakdown.aggSold) > 0 || totalSoldBase === 0)
           ? selectedEventBreakdown.aggSold
           : selectedEventBreakdown.isLegacy
             ? "NA"
             : totalSoldBase;
       const totalSale =
-        selectedEventBreakdown.aggRevenue != null
+        selectedEventBreakdown.aggRevenue != null && (Number(selectedEventBreakdown.aggRevenue) > 0 || totalSaleBase === 0)
           ? selectedEventBreakdown.aggRevenue
           : selectedEventBreakdown.isLegacy
             ? "NA"
@@ -4510,27 +4539,27 @@ const totalAuthorsBase = eventRegistrations.length;
         const formData = new FormData();
         formData.append(
           "aggAuthors",
-          selectedEventBreakdown.aggAuthors?.toString() || "0",
+          selectedEventBreakdown.aggAuthors != null ? selectedEventBreakdown.aggAuthors.toString() : "",
         );
         formData.append(
           "aggTitles",
-          selectedEventBreakdown.aggTitles?.toString() || "0",
+          selectedEventBreakdown.aggTitles != null ? selectedEventBreakdown.aggTitles.toString() : "",
         );
         formData.append(
           "aggSent",
-          selectedEventBreakdown.aggSent?.toString() || "0",
+          selectedEventBreakdown.aggSent != null ? selectedEventBreakdown.aggSent.toString() : "",
         );
         formData.append(
           "aggSold",
-          selectedEventBreakdown.aggSold?.toString() || "0",
+          selectedEventBreakdown.aggSold != null ? selectedEventBreakdown.aggSold.toString() : "",
         );
         formData.append(
           "aggRevenue",
-          selectedEventBreakdown.aggRevenue?.toString() || "0",
+          selectedEventBreakdown.aggRevenue != null ? selectedEventBreakdown.aggRevenue.toString() : "",
         );
         formData.append(
           "aggEligibleAuthors",
-          selectedEventBreakdown.aggEligibleAuthors?.toString() || "0",
+          selectedEventBreakdown.aggEligibleAuthors != null ? selectedEventBreakdown.aggEligibleAuthors.toString() : "",
         );
 
         await axios.put(
@@ -4735,13 +4764,13 @@ const totalAuthorsBase = eventRegistrations.length;
                     }
 
                     if (!hasGranularData) {
-                      fd.append("aggAuthors", target.aggAuthors?.value || "0");
-                      fd.append("aggSent", target.aggSent?.value || "0");
-                      fd.append("aggSold", target.aggSold?.value || "0");
-                      fd.append("aggRevenue", target.aggRevenue?.value || "0");
+                      fd.append("aggAuthors", target.aggAuthors?.value?.trim() || "");
+                      fd.append("aggSent", target.aggSent?.value?.trim() || "");
+                      fd.append("aggSold", target.aggSold?.value?.trim() || "");
+                      fd.append("aggRevenue", target.aggRevenue?.value?.trim() || "");
                       fd.append(
                         "aggEligibleAuthors",
-                        target.aggEligibleAuthors?.value || "0",
+                        target.aggEligibleAuthors?.value?.trim() || "",
                       );
                     }
 
@@ -6545,16 +6574,7 @@ const totalAuthorsBase = eventRegistrations.length;
 
     const chartData = chartEvents.map((e: any) => ({
       name: e.name,
-      booksSold: Number(
-        e.aggSold != null
-          ? e.aggSold
-          : e.isLegacy
-            ? (e.aggSold || 0)
-            : e.eventBooks?.reduce(
-                (s: number, eb: any) => s + (eb.soldStock || 0),
-                0,
-              ) || 0
-      ) || 0,
+      booksSold: getEventSalesMetrics(e).sold,
     }));
 
     let dateRangeString = "All Time";
@@ -6998,18 +7018,7 @@ const totalAuthorsBase = eventRegistrations.length;
                   {allCombinedEvents
                     .filter(e => !e.isArchived && !e.isProposed && e.status !== "Proposed" && e.status !== "Rejected" && e.status !== "Pending Approval")
                     .reduce(
-                    (acc, evt) => {
-                      const books =
-                        evt.aggSold != null
-                          ? evt.aggSold
-                          : evt.isLegacy
-                            ? 0
-                            : (evt.eventBooks?.reduce(
-                                (s: number, eb: any) => s + (eb.soldStock || 0),
-                                0,
-                              ) || 0);
-                      return acc + (Number(books) || 0);
-                    },
+                    (acc, evt) => acc + getEventSalesMetrics(evt).sold,
                     0,
                   )}
                 </div>
@@ -7037,21 +7046,7 @@ const totalAuthorsBase = eventRegistrations.length;
                   {allCombinedEvents
                     .filter(e => !e.isArchived && !e.isProposed && e.status !== "Proposed" && e.status !== "Rejected" && e.status !== "Pending Approval")
                     .reduce(
-                      (acc, evt) => {
-                        const revenue =
-                          evt.aggRevenue != null
-                            ? evt.aggRevenue
-                            : evt.isLegacy
-                              ? 0
-                              : (evt.eventBooks?.reduce(
-                                  (s: number, eb: any) =>
-                                    s +
-                                    (eb.soldStock || 0) *
-                                      ((parseFloat(eb.overrideMrp) || parseFloat(eb.mrp) || parseFloat(eb.book?.mrp)) || 0),
-                                  0,
-                                ) || 0);
-                        return acc + (Number(revenue) || 0);
-                      },
+                      (acc, evt) => acc + getEventSalesMetrics(evt).revenue,
                       0,
                     )
                     .toLocaleString()}
@@ -7333,14 +7328,9 @@ const totalAuthorsBase = eventRegistrations.length;
                         );
 
                   const books =
-                    evt.aggSold != null
-                      ? evt.aggSold
-                      : evt.isLegacy
-                        ? "NA"
-                        : (evt.eventBooks?.reduce(
-                            (s: number, eb: any) => s + (eb.soldStock || 0),
-                            0,
-                          ) || 0);
+                    evt.isLegacy && evt.aggSold == null
+                      ? "NA"
+                      : getEventSalesMetrics(evt).sold;
                   const catRowColor = i % 2 === 0 ? "bg-[#FFFFFF]" : "bg-[#FCFCFC]";
                   
                   // Clean duration formatting
@@ -7370,7 +7360,7 @@ const totalAuthorsBase = eventRegistrations.length;
                                       : evt.category === "University" ? "bg-[#FFF176] text-black"
                                       : "bg-gray-100 text-black";
 
-                  const revenueVal = evt.aggRevenue != null ? evt.aggRevenue : evt.isLegacy ? "NA" : (evt.eventBooks?.reduce((s: number, eb: any) => s + (eb.soldStock || 0) * ((parseFloat(eb.overrideMrp) || parseFloat(eb.mrp) || parseFloat(eb.book?.mrp)) || 0), 0) || 0);
+                  const revenueVal = evt.isLegacy && evt.aggRevenue == null ? "NA" : getEventSalesMetrics(evt).revenue;
                   const revenue = revenueVal === "NA" ? "NA" : `₹${revenueVal}`;
                   
                   return (
@@ -7675,16 +7665,10 @@ const totalAuthorsBase = eventRegistrations.length;
                       }, 0)}
                     </td>
                     <td className="p-1 text-center align-middle border-[1.5px] border-black">
-                      {filteredTableEvents.reduce((acc: number, evt: any) => {
-                        const books = evt.aggSold != null ? evt.aggSold : evt.isLegacy ? 0 : (evt.eventBooks?.reduce((s: number, eb: any) => s + (eb.soldStock || 0), 0) || 0);
-                        return acc + (Number(books) || 0);
-                      }, 0)}
+                      {filteredTableEvents.reduce((acc: number, evt: any) => acc + getEventSalesMetrics(evt).sold, 0)}
                     </td>
                     <td className="p-1 text-center align-middle border-[1.5px] border-black">
-                      ₹{filteredTableEvents.reduce((acc: number, evt: any) => {
-                        const revenueVal = evt.aggRevenue != null ? evt.aggRevenue : evt.isLegacy ? 0 : (evt.eventBooks?.reduce((s: number, eb: any) => s + (eb.soldStock || 0) * ((parseFloat(eb.overrideMrp) || parseFloat(eb.mrp) || parseFloat(eb.book?.mrp)) || 0), 0) || 0);
-                        return acc + (Number(revenueVal) || 0);
-                      }, 0)}
+                      ₹{filteredTableEvents.reduce((acc: number, evt: any) => acc + getEventSalesMetrics(evt).revenue, 0)}
                     </td>
                     <td className="p-1 text-center align-middle border-[1.5px] border-black">
                       {filteredTableEvents.length} Events

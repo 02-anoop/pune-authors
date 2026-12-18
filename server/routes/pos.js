@@ -152,6 +152,11 @@ router.post('/api/author/events/:eventId/pos-checkout', verifyToken, async (req,
       return newPosOrder;
     });
 
+    invalidateCache('admin:dashboard-stats');
+    invalidateCache('author:group-analytics');
+    invalidateCache(`author:dashboard:${author.email}`);
+    invalidateCache(`author:events:${author.email}`);
+
     res.json({ success: true, posOrder });
   } catch (error) {
     console.error(error);
