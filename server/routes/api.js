@@ -5819,6 +5819,10 @@ router.post('/api/admin/events/registration', verifyToken, isAdmin, async (req, 
     const authorId = parseInt(req.body.authorId);
     const { books, optInStatus, manualTotalSold, manualTotalRevenue, amountPaid } = req.body;
 
+    if (!eventId || !authorId || isNaN(eventId) || isNaN(authorId)) {
+      return res.status(400).json({ error: 'Valid eventId and authorId are required' });
+    }
+
     const existingAuthor = await prisma.eventAuthor.findFirst({
       where: { eventId, authorId }
     });
@@ -5827,9 +5831,13 @@ router.post('/api/admin/events/registration', verifyToken, isAdmin, async (req, 
       existingAuthor?.isFeeExempt ||
       (event?.exemptAuthorIds && Array.isArray(event.exemptAuthorIds) && event.exemptAuthorIds.includes(authorId))
     );
-    const normalizedAmountPaid = isFeeExempt ? 0 : (
-      amountPaid !== undefined && amountPaid !== "" && amountPaid !== null ? parseFloat(amountPaid) : existingAuthor?.amountPaid ?? null
-    );
+    const parsedAmountPaid =
+      amountPaid !== undefined && amountPaid !== "" && amountPaid !== null
+        ? parseFloat(amountPaid)
+        : NaN;
+    const normalizedAmountPaid = isFeeExempt
+      ? 0
+      : (!isNaN(parsedAmountPaid) ? parsedAmountPaid : (existingAuthor?.amountPaid ?? null));
 
     let nextAuthorDailySales = existingAuthor?.manualDailySales;
     const shouldUpdateClearMeta =
@@ -5981,13 +5989,16 @@ router.delete('/api/admin/events/registration', verifyToken, isAdmin, async (req
         }
       });
 
-      // Check if any books remain for this author in this event
+      // Check if any active books remain for this author in this event
       const remainingBooks = await prisma.eventBook.count({
-        where: { eventId, authorId }
+        where: { eventId, authorId, isArchived: false }
       });
 
       if (remainingBooks === 0) {
-        // No books left, remove the author completely
+        // Clean up any archived rows too and remove the author completely
+        await prisma.eventBook.deleteMany({
+          where: { eventId, authorId }
+        });
         await prisma.eventAuthor.deleteMany({
           where: { eventId, authorId }
         });
@@ -6002,7 +6013,9 @@ router.delete('/api/admin/events/registration', verifyToken, isAdmin, async (req
       });
     }
 
-    invalidateCache('admin:dashboard-stats');
+    const authorRecord = await prisma.author.findUnique({ where: { id: authorId }, select: { email: true } });
+    invalidateAuthorAndAdminCaches(authorRecord?.email);
+    invalidateCache('author:group-analytics');
     res.json({ success: true });
   } catch (error) {
     console.error("Error removing participant:", error);

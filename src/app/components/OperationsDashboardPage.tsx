@@ -6386,7 +6386,10 @@ const totalAuthorsBase = eventRegistrations.length;
               <EventExcelManager 
                  eventBreakdown={selectedEventBreakdown}
                  registrations={eventRegistrations}
-                 onRefresh={() => fetchEventRegistrations(selectedEventBreakdown.id)}
+                 onRefresh={async () => {
+                   await fetchEventRegistrations(selectedEventBreakdown.id);
+                   fetchEvents(true);
+                 }}
                  API={import.meta.env.VITE_API_URL || "http://localhost:3001"}
                  isLoading={isRefreshing}
                  platformAuthors={authors}

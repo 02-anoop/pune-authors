@@ -105,26 +105,78 @@ export default function EventExcelManager({
     }
   };
 
+  const serializeEventBooksForSave = (booksList: any[]) =>
+    (booksList || []).map((b: any) => {
+      const actualCopies = b.actualSent !== undefined ? b.actualSent : (b.listedStock || 0);
+      return {
+        bookId: b.bookId || b.book?.id || b.id,
+        listedStock: actualCopies,
+        actualSent: actualCopies,
+        soldStock: b.soldStock || 0,
+        returnedStock: Math.max(0, actualCopies - (b.soldStock || 0)),
+        overrideMrp: b.overrideMrp,
+        manualDailySales: b.manualDailySales,
+      };
+    });
+
   const handleRemoveParticipant = async () => {
     if (!removeSelectedAuthorId) return;
     setIsSaving(true);
     try {
-      await axios.delete(`${API}/api/admin/events/registration`, {
-        headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
-        data: {
-          eventId: eventBreakdown.id,
-          authorId: removeSelectedAuthorId,
-          books: removeSelectedBooks
-        }
+      const targetAuthor = authors.find(
+        (a: any) => String(a.authorId) === String(removeSelectedAuthorId),
+      );
+      const authorBooks = targetAuthor?.books || [];
+      const removeSet = new Set(removeSelectedBooks.map((id) => Number(id)));
+      const remainingBooks = authorBooks.filter((b: any) => {
+        const bId = Number(b.bookId || b.book?.id || b.id);
+        return !removeSet.has(bId);
       });
-      alert("Participant removed successfully");
+
+      const token = localStorage.getItem("token");
+      if (authorBooks.length > 0 && remainingBooks.length > 0) {
+        await axios.post(
+          `${API}/api/admin/events/registration`,
+          {
+            eventId: eventBreakdown.id,
+            authorId: removeSelectedAuthorId,
+            syncBooks: true,
+            books: serializeEventBooksForSave(remainingBooks),
+            optInStatus: targetAuthor?.optInStatus || "Registered",
+            amountPaid:
+              targetAuthor?.amountPaid !== undefined && targetAuthor?.amountPaid !== ""
+                ? targetAuthor.amountPaid
+                : null,
+            manualTotalSold: null,
+            manualTotalRevenue: null,
+          },
+          { headers: { Authorization: `Bearer ${token}` } },
+        );
+        clearedAuthorIdsRef.current.delete(Number(removeSelectedAuthorId));
+      } else {
+        await axios.delete(`${API}/api/admin/events/registration`, {
+          headers: { Authorization: `Bearer ${token}` },
+          data: {
+            eventId: eventBreakdown.id,
+            authorId: removeSelectedAuthorId,
+            books: removeSelectedBooks,
+          },
+        });
+      }
+
+      toast.success(
+        remainingBooks.length > 0
+          ? "Selected book(s) removed from event"
+          : "Participant removed successfully",
+      );
       setShowRemoveParticipant(false);
       setRemoveSelectedAuthorId("");
       setRemoveSelectedBooks([]);
-      onRefresh();
+      setEditingAuthorId(null);
+      await Promise.resolve(onRefresh());
     } catch (err) {
       console.error(err);
-      alert("Failed to remove participant");
+      toast.error("Failed to remove selected titles");
     } finally {
       setIsSaving(false);
     }
@@ -442,15 +494,7 @@ export default function EventExcelManager({
         eventId: eventBreakdown.id,
         authorId: authorId,
         syncBooks: true,
-        books: booksToSave.map((b: any) => {
-          const actualCopies = b.actualSent !== undefined ? b.actualSent : (b.listedStock || 0);
-          return {
-            ...b,
-            listedStock: actualCopies,
-            actualSent: actualCopies,
-            returnedStock: Math.max(0, actualCopies - (b.soldStock || 0))
-          };
-        }),
+        books: serializeEventBooksForSave(booksToSave),
         optInStatus: author.optInStatus || "Pending",
         amountPaid: author.amountPaid !== undefined && author.amountPaid !== "" ? author.amountPaid : null,
         manualTotalSold: null,
@@ -614,15 +658,7 @@ export default function EventExcelManager({
               eventId: eventBreakdown.id,
               authorId: author.authorId,
               syncBooks: true,
-              books: author.books.map((b: any) => {
-                const actualCopies = b.actualSent !== undefined ? b.actualSent : (b.listedStock || 0);
-                return {
-                  ...b,
-                  listedStock: actualCopies,
-                  actualSent: actualCopies,
-                  returnedStock: Math.max(0, actualCopies - (b.soldStock || 0))
-                };
-              }),
+              books: serializeEventBooksForSave(author.books),
               optInStatus: author.optInStatus || "Pending",
               amountPaid: author.amountPaid !== undefined && author.amountPaid !== "" ? author.amountPaid : null,
               manualTotalSold: null,
