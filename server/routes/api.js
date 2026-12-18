@@ -7747,7 +7747,7 @@ router.get('/api/admin/events', verifyToken, isAdmin, async (req, res) => {
     const events = await prisma.event.findMany({
       orderBy: { createdAt: 'desc' },
       include: {
-        _count: { select: { eventAuthors: { where: { optInStatus: { not: 'Pending' } } }, eventBooks: { where: { isArchived: false } } } },
+        _count: { select: { eventAuthors: { where: { optInStatus: { notIn: ['Pending', 'Declined', 'Rejected'] } } }, eventBooks: { where: { isArchived: false } } } },
         eventAuthors: { select: { optInStatus: true } },
         eventBooks: { where: { isArchived: false }, select: { listedStock: true, soldStock: true, book: { select: { mrp: true } } } },
         posOrders: {
@@ -7896,7 +7896,7 @@ router.get('/api/admin/events/:id/report', verifyToken, isAdmin, async (req, res
     const categorySales = {};
 
     for (const ea of eventAuthors) {
-      if (ea.optInStatus === 'Pending') continue;
+      if (['Pending', 'Declined', 'Rejected'].includes(ea.optInStatus)) continue;
 
       const authorBooks = eventBooks.filter(eb => eb.authorId === ea.authorId);
       if (authorBooks.length === 0 && ea.optInStatus !== 'Registered') continue;

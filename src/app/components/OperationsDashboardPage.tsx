@@ -5937,7 +5937,13 @@ const totalAuthorsBase = eventRegistrations.length;
       } = eventBreakdownKPIs || {};
 
       const totalAuthors = isPastOrArchive ? "NA" : totalAuthorsBase;
-      const totalRegistered = isPastOrArchive ? "NA" : (selectedEventBreakdown.eventAuthors ? selectedEventBreakdown.eventAuthors.length : 0);
+      const totalRegistered = isPastOrArchive
+        ? "NA"
+        : (selectedEventBreakdown.eventAuthors
+            ? selectedEventBreakdown.eventAuthors.filter(
+                (ea: any) => !["Pending", "Declined", "Rejected"].includes(ea.optInStatus),
+              ).length
+            : 0);
       const totalTitles = isPastOrArchive ? "NA" : totalTitlesBase;
       const totalListed = isPastOrArchive ? "NA" : totalListedBase;
       const totalSold = isPastOrArchive ? "NA" : totalSoldBase;

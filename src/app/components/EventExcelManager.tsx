@@ -810,7 +810,7 @@ export default function EventExcelManager({
       <div className="flex flex-col mt-8 border-[1.5px] border-black shadow-sm overflow-hidden bg-white">
       <div className="flex justify-between items-center bg-[#00D8F5] p-2 border-b-[1.5px] border-black font-bold">
         <h2 className="text-black uppercase text-[13px] m-0">
-          LIST OF BOOKS FOR {eventBreakdown.name} ({startDate.toLocaleDateString()}) - {registrations.length} REGISTERED AUTHORS
+          LIST OF BOOKS FOR {eventBreakdown.name} ({startDate.toLocaleDateString()}) - {authors.length} REGISTERED AUTHORS
         </h2>
         <div className="flex gap-2 items-center">
           {eventBreakdown?.registrationFee > 0 && (
